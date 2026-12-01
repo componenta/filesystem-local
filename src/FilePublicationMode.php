@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-/** Controls synchronization of staged file content and publication directory entries. */
+/** Controls synchronization of file writes and ordinary namespace mutations. */
 enum FilePublicationMode
 {
     case Atomic;

@@ -158,6 +158,9 @@ final readonly class LocalTreeMutation
     {
         [$target, $plan] = $this->transferPlan($source, $destination);
         if (!@rename($plan[0][1], $target)) throw new WriteException('Cannot move local directory.');
+        if ($this->publicationMode === FilePublicationMode::Synced) {
+            LocalSync::afterMove($this->namespace, $source, $destination, true);
+        }
     }
 
     public function delete(StoragePath $source): void
@@ -174,6 +177,10 @@ final readonly class LocalTreeMutation
             } catch (\Throwable $failure) {
                 if ($removed === 0) throw $failure;
                 throw new PartialDirectoryDeletionException($removed, $path, $failure);
+            }
+            if ($this->publicationMode === FilePublicationMode::Synced) {
+                $parent = $path->parent ?? throw new \LogicException('Cannot delete the storage root.');
+                LocalSync::namespaceDirectory($this->namespace, $parent, $removed, $i === 0);
             }
         }
     }

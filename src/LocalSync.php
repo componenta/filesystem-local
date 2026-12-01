@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\Exception\WriteException;
-use Componenta\Filesystem\Local\Exception\{MutationCleanupException, PublicationSyncException};
+use Componenta\Filesystem\StoragePath;
+use Componenta\Filesystem\Local\Exception\{MutationCleanupException, NamespaceSyncException, PublicationSyncException};
 
 /** @internal Synchronization does not imply publication, and vice versa. */
 final class LocalSync
@@ -37,6 +38,37 @@ final class LocalSync
             throw $e;
         } finally {
             self::close($handle, $published, $failure);
+        }
+    }
+
+    /** Synchronize a still-existing directory after a confirmed namespace mutation. */
+    public static function namespaceDirectory(
+        LocalNamespace $namespace,
+        StoragePath $directory,
+        int $changedEntries,
+        bool $completed,
+    ): void {
+        try {
+            [$native] = $namespace->requireEntry($directory, true);
+            self::directory($native, true);
+        } catch (\Throwable $failure) {
+            throw new NamespaceSyncException($directory, $changedEntries, $completed, $failure);
+        }
+    }
+
+    /** Synchronize the renamed directory (if any), destination parent, then source parent. */
+    public static function afterMove(
+        LocalNamespace $namespace,
+        StoragePath $source,
+        StoragePath $destination,
+        bool $directory,
+    ): void {
+        $sourceParent = $source->parent ?? throw new \LogicException('Cannot move the storage root.');
+        $destinationParent = $destination->parent ?? throw new \LogicException('Cannot replace the storage root.');
+        if ($directory) self::namespaceDirectory($namespace, $destination, 1, true);
+        self::namespaceDirectory($namespace, $destinationParent, 1, true);
+        if ($sourceParent->value !== $destinationParent->value) {
+            self::namespaceDirectory($namespace, $sourceParent, 1, true);
         }
     }
 

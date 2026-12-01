@@ -45,8 +45,8 @@ namespace {
             $syncFailAt = -1; $syncEvents = [];
             $file->append('!'); same('after!', $file->read()); same(3, count($syncEvents));
             $syncEvents = []; $file->copyTo(new StoragePath('copy')); same('after!', $storage->file('copy')->read()); same(3,count($syncEvents));
-            // File publication mode deliberately does not cover namespace-only mutations.
-            $syncEvents = []; $storage->file('copy')->moveTo(new StoragePath('moved')); $storage->file('moved')->delete(); same([], $syncEvents);
+            // Same-parent rename and deletion each synchronize the parent once.
+            $syncEvents = []; $storage->file('copy')->moveTo(new StoragePath('moved')); $storage->file('moved')->delete(); same([['directory','after!'], ['directory','after!']], $syncEvents);
             $atomic->file('file')->delete();
             $syncEvents = []; $file->writeWithMode('created', WriteMode::Create);
             same([['file',null], ['directory','created'], ['directory','created']], $syncEvents);

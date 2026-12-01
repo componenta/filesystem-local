@@ -6,7 +6,7 @@ namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{StoragePath, WriteMode};
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, FilesystemExceptionInterface, InvalidOperationException, SizeLimitExceededException, WriteException};
-use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationCleanupException, PublicationSyncException};
+use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PublicationSyncException};
 use Componenta\Stdlib\ResourceStreamWriter;
 use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
@@ -40,6 +40,7 @@ final readonly class LocalMutation
                 $completed => true,
                 $failure instanceof MutationCleanupException => $failure->committed,
                 $failure instanceof PublicationSyncException => $failure->published,
+                $failure instanceof NamespaceSyncException => $failure->completed ? true : null,
                 default => null,
             };
             LocalNamespace::releaseLocks($locks, $committed, $failure);
@@ -175,6 +176,9 @@ final readonly class LocalMutation
             [$target, $existing] = $this->namespace->target($destination);
             if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
             if (!@rename($native, $target)) throw new WriteException('Cannot move local file.');
+            if ($this->publicationMode === FilePublicationMode::Synced) {
+                LocalSync::afterMove($this->namespace, $source, $destination, false);
+            }
         }, $source, $destination);
     }
 
@@ -209,9 +213,22 @@ final readonly class LocalMutation
                 if (!$recursive) break;
             }
             $this->namespace->requireEntry($current, true);
+            $created = 0;
+            $total = count($missing);
             foreach (array_reverse($missing) as $child) {
-                [$target] = $this->namespace->target($child);
-                if (!@mkdir($target, 0700)) throw new WriteException('Cannot create local directory.');
+                try {
+                    [$target] = $this->namespace->target($child);
+                    if (!@mkdir($target, 0700)) throw new WriteException('Cannot create local directory.');
+                } catch (\Throwable $failure) {
+                    if ($created === 0) throw $failure;
+                    throw new PartialDirectoryCreationException($created, $child, $failure);
+                }
+                ++$created;
+                if ($this->publicationMode === FilePublicationMode::Synced) {
+                    $parent = $child->parent ?? throw new \LogicException('Cannot create the storage root.');
+                    LocalSync::namespaceDirectory($this->namespace, $child, $created, $created === $total);
+                    LocalSync::namespaceDirectory($this->namespace, $parent, $created, $created === $total);
+                }
             }
         });
     }
@@ -229,6 +246,10 @@ final readonly class LocalMutation
                 if (!@rmdir($native)) throw new WriteException('Cannot delete local directory.');
             } elseif (!@unlink($native)) {
                 throw new WriteException('Cannot delete local file.');
+            }
+            if ($this->publicationMode === FilePublicationMode::Synced) {
+                $parent = $path->parent ?? throw new \LogicException('Cannot delete the storage root.');
+                LocalSync::namespaceDirectory($this->namespace, $parent, 1, true);
             }
         }, ...($directory ? [] : [$path]));
     }
