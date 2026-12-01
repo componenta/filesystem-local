@@ -19,15 +19,19 @@ final readonly class LocalMutation
         private int $lockWaitMilliseconds,
     ) {}
 
-    /** @param callable(): void $operation */
-    private function locked(callable $operation, StoragePath ...$filePaths): void
+    /** @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function locked(callable $operation, StoragePath ...$filePaths): mixed
     {
         $locks = $this->namespace->lock($this->lockWaitMilliseconds, $filePaths);
         $failure = null;
         $completed = false;
         try {
-            $operation();
+            $result = $operation();
             $completed = true;
+            return $result;
         } catch (\Throwable $e) {
             $failure = $e;
             throw $e;
@@ -61,9 +65,9 @@ final readonly class LocalMutation
     /** @param iterable<string> $chunks */
     private function stage(string $target, iterable $chunks): void
     {
-        $directory = dirname($target) . '/' . LocalNamespace::STAGING_PREFIX . bin2hex(random_bytes(16));
-        if (!@mkdir($directory, 0700)) throw new WriteException('Cannot create private staging directory.');
-        $temporary = $directory . '/data';
+        $directory = LocalStaging::pathFor($target);
+        LocalStaging::create($directory);
+        $temporary = $directory . '/' . LocalStaging::PAYLOAD;
         $handle = null;
         $created = false;
         $committed = false;
@@ -96,11 +100,17 @@ final readonly class LocalMutation
             $failure = $e;
             throw $e;
         } finally {
-            $ok = true;
-            if (is_resource($handle) && !@fclose($handle)) $ok = false;
-            if ($created && !$committed && !@unlink($temporary)) $ok = false;
-            if (!@rmdir($directory)) $ok = false;
-            if (!$ok) throw new MutationCleanupException($committed, $failure);
+            $cleanup = null;
+            foreach ([
+                static fn(): bool => !is_resource($handle) || @fclose($handle),
+                static fn(): bool => !$created || $committed || @unlink($temporary),
+            ] as $remove) {
+                try {
+                    if (!$remove()) throw new WriteException('Cannot clean staged file.');
+                } catch (\Throwable $error) { $cleanup ??= $error; }
+            }
+            if ($cleanup !== null) throw new MutationCleanupException($committed, $failure, $cleanup);
+            LocalStaging::finish($directory, $committed, $failure);
         }
         if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($target), true);
     }
@@ -136,6 +146,11 @@ final readonly class LocalMutation
             if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
             if (!@rename($native, $target)) throw new WriteException('Cannot move local file.');
         }, $source, $destination);
+    }
+
+    public function recoverStaging(StoragePath $parent, string $name, int $maxEntries): bool
+    {
+        return $this->locked(fn() => (new LocalStagingRecovery($this->namespace))->recover($parent, $name, $maxEntries));
     }
 
     public function copyDirectory(StoragePath $source, StoragePath $destination): void

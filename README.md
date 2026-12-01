@@ -55,3 +55,13 @@ $file->append("\nmore");
 ```
 
 `LocalFilesystem` remains read-only. `WritableLocalFilesystem` adds upsert, conditional create/replace, stream writes, append, same-storage file copy/move and deletion, explicit directory creation, empty-directory deletion, recursive deletion, and same-storage directory copy/move. File handles remain immutable; copy and move return destination handles. Parent directories must exist unless explicitly created. Optional `publicationMode: FilePublicationMode::Synced` requests file and directory synchronization for staged publications; `lockWaitMilliseconds` enables bounded waiting for the mutation lock set (default 0, fail-fast). File mutations in different direct parent directories may run in parallel; directory mutations and direct children of the root still use an exclusive root barrier. No persistent lock files are needed. Neither option removes the trusted namespace or cooperating-writer requirements. See [mutation semantics](docs/mutations.md) before deploying writable storage. Directory copy publishes a complete staged tree atomically; recursive deletion can report partial progress. Cross-storage transfer, Windows support and application integration are not implemented. No release has been published.
+
+## Recovering interrupted staging operations
+
+```php
+$names = iterator_to_array($storage->stagingNames('products/123'), false);
+// Inspect the names and explicitly select a candidate for recovery.
+$storage->recoverStaging('products/123', $selectedName);
+```
+
+Discovery includes active and unverified names; do not treat it as permission to delete. Recovery coordinates through the exclusive topology barrier and rejects unsupported, legacy, malformed or unverified containers. See [the recovery contract](docs/mutations.md#explicit-staging-recovery). It does not certify durability after power loss.

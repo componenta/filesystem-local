@@ -157,14 +157,14 @@ namespace {
             $synced = new WritableLocalFilesystem($root, $factory, publicationMode: FilePublicationMode::Synced);
             $treeTarget = $root.'/synced'; $treeSyncEvents = [];
             $synced->directory('source')->copyTo(new StoragePath('synced'));
-            same([['file',false],['file',false],['file',false],['dir',false],['dir',false],['dir',false],['dir',true]], $treeSyncEvents);
+            same([['file',false],['file',false],['file',false],['dir',false],['dir',false],['dir',false],['dir',true],['dir',true]], $treeSyncEvents);
             $storage->directory('synced')->deleteRecursively();
-            foreach ([1, 4, 7] as $failAt) {
+            foreach ([1, 4, 7, 8] as $failAt) {
                 $treeSyncEvents = []; $treeSyncFailAt = $failAt;
                 $failure = fails(PublicationSyncException::class, static fn() => $synced->directory('source')->copyTo(new StoragePath('synced')));
-                same($failAt === 7, $failure->published); same($failAt === 7, $storage->directory('synced')->exists());
+                same($failAt >= 7, $failure->published); same($failAt >= 7, $storage->directory('synced')->exists());
                 same($failAt, count($treeSyncEvents));
-                if ($failAt === 7) { same("abc\0\xff", $storage->file('synced/data')->read()); $storage->directory('synced')->deleteRecursively(); }
+                if ($failAt >= 7) { same("abc\0\xff", $storage->file('synced/data')->read()); $storage->directory('synced')->deleteRecursively(); }
                 same(['.','..','source','source-sibling'], scandir($root));
             }
             $treeSyncFailAt = -1;

@@ -28,6 +28,21 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds);
     }
 
+    /** @return iterable<string> Reserved names in one directory, including active and unverified entries. */
+    public function stagingNames(StoragePath|string $parent = ''): iterable
+    {
+        [$native] = $this->namespace->requireEntry(is_string($parent) ? new StoragePath($parent) : $parent, true);
+        foreach ($this->namespace->names($native) as $name) {
+            if (str_starts_with($name, LocalNamespace::STAGING_PREFIX)) yield $name;
+        }
+    }
+
+    /** Explicitly remove one verified inactive staging container; false if absent. */
+    public function recoverStaging(StoragePath|string $parent, string $name, int $maxEntries = 10000): bool
+    {
+        return $this->mutation->recoverStaging(is_string($parent) ? new StoragePath($parent) : $parent, $name, $maxEntries);
+    }
+
     public function file(StoragePath|string $path): WritableLocalFile
     {
         return new WritableLocalFile($this, $this->namespace, is_string($path) ? new StoragePath($path) : $path, $this->streams, $this->mutation);

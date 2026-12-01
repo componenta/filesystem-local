@@ -62,7 +62,8 @@ final readonly class LocalTreeMutation
     public function copy(StoragePath $source, StoragePath $destination): void
     {
         [$target, $plan] = $this->transferPlan($source, $destination);
-        $stage = dirname($target) . '/' . LocalNamespace::STAGING_PREFIX . bin2hex(random_bytes(16));
+        $container = LocalStaging::pathFor($target);
+        $stage = $container . '/' . LocalStaging::PAYLOAD;
         // Preflight the actual staging paths as well as the final logical paths.
         $targets = [];
         foreach ($plan as [$path]) {
@@ -70,6 +71,7 @@ final readonly class LocalTreeMutation
             if (strlen($native) > 4095) throw new InvalidPathException('Staging path exceeds Linux pathname limit.');
             $targets[] = $native;
         }
+        LocalStaging::create($container);
         $created = [];
         $published = false;
         $failure = null;
@@ -94,13 +96,15 @@ final readonly class LocalTreeMutation
             }
             if (!@rename($stage, $target)) throw new WriteException('Cannot publish staged directory tree.');
             $published = true;
-            if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($target), true);
+            if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory($container, true);
         } catch (\Throwable $e) {
             $failure = $e;
             throw $e;
         } finally {
             if (!$published) self::cleanup($created, $failure);
+            LocalStaging::finish($container, $published, $failure);
         }
+        if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($target), true);
     }
 
     /** @param resource $output */
