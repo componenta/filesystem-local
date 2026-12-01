@@ -1,0 +1,41 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: componenta/filesystem
+          ref: 2a8b8db8bb16325f9398052cc49d9b6479022161
+          path: .ci/filesystem
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: componenta/stream-reader
+          ref: d9b97e92c5ab8b88864d200c6a3cde7c945a270c
+          path: .ci/stream-reader
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+      - run: composer validate --strict
+      - name: Configure explicit development fixture
+        run: |
+          composer config repositories.core '{"type":"path","url":".ci/filesystem","options":{"symlink":false,"versions":{"componenta/filesystem":"1.0.x-dev"}}}'
+          composer config repositories.reader '{"type":"path","url":".ci/stream-reader","options":{"symlink":false,"versions":{"componenta/stream-reader":"1.0.x-dev"}}}'
+          composer require --no-update --no-plugins --no-scripts 'componenta/filesystem:1.0.x-dev' 'componenta/stream-reader:1.0.x-dev'
+      - run: composer update --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts
+      - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: composer test

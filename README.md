@@ -1,3 +1,44 @@
 # Componenta Filesystem Local
 
-Development-stage local adapter for Componenta Filesystem.
+Development-stage **read-only** Linux adapter for [Componenta Filesystem](https://github.com/componenta/filesystem). PHP 8.4+, PSR-17 stream factory, Componenta StreamReader.
+
+```php
+use Componenta\Filesystem\Local\LocalFilesystem;
+use Componenta\Filesystem\DirectoryTraversalMode;
+use Componenta\Filesystem\FileReadMode;
+use GuzzleHttp\Psr7\HttpFactory;
+
+$storage = new LocalFilesystem('/srv/app/uploads', new HttpFactory());
+$file = $storage->file('products/image.webp');
+foreach ($file->getIterator()->withMode(FileReadMode::Chunks)->withChunkSize(65536) as $chunk) {
+    // Process bounded chunks without buffering the whole file.
+}
+foreach ($storage->root->getIterator()->withMode(DirectoryTraversalMode::Recursive)->files() as $entry) {
+    echo $entry->path->value;
+}
+```
+
+Construction resolves an existing trusted absolute root to its canonical path, rejects the system root, and records the directory's device/inode identity. File and directory handles are immutable address references. They do not perform I/O at construction. Storage identity cannot be cloned or serialized; serializing an associated handle fails too. `readStream()` opens a fresh read-only file resource and transfers ownership to a trusted PSR-17 factory; its caller must close the returned stream. Other operations close the owned stream in `finally`. A suspended iterator can retain the open stream until exhausted or released. StreamReader provides the binary-safe reading algorithms; opening is performed on a verified resource rather than delegating to a second path-based open. File metadata currently contains exact byte size only.
+
+## Security boundary
+
+This adapter supports regular files and directories in a dedicated, application-controlled Linux directory. It rejects symlink components, files with multiple hard links, special files, unsupported logical names, native paths over 4095 bytes, native components over 255 bytes, and observed replacement of the root. When opening a file, pre-open and post-open path identity is compared with the opened descriptor. An unsuccessful `lstat` is not silently interpreted as absence: the verified parent's names must establish that the component is absent. If the parent cannot be enumerated or an existing entry cannot be inspected, a read exception is raised. A missing ancestor or a regular-file ancestor implies that its descendants are absent. An unsupported entry encountered in a directory listing fails the traversal, rather than being silently skipped.
+
+**Not an adversarial filesystem sandbox.** Native PHP path APIs cannot provide atomic directory-relative no-follow resolution for an entire pathname. The checks do not eliminate TOCTOU races. Deploy only where untrusted users cannot replace root ancestors or mutate native directory entries concurrently, and where the root does not contain untrusted mounts, bind mounts or network filesystems. Permission and namespace isolation must be enforced by deployment. Do not mount arbitrary user-writable host directories and assume the adapter confines hostile access. Root aliases provided by trusted configuration are canonicalized at construction. The adapter does not protect against untrusted PHP code, malicious stream factories, reflection or arbitrary object deserialization. Windows and remote filesystems have not been supported or tested.
+
+Directory iteration performs identity and component checks per candidate; it is deliberately not a benchmark-optimized implementation. Relative path limits are logical limits in the core, not promises of valid native filenames on every backend. Directory contents and file bytes can change between traversals; no consistent snapshot is promised. Read limits are checked during consumption, so an iterator can yield valid bytes before reporting a limit violation.
+
+## Development and verification
+
+The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
+
+- `componenta/filesystem`: `2a8b8db8bb16325f9398052cc49d9b6479022161`
+- `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
+
+Use a disposable development checkout, configure explicit path repositories with `1.0.x-dev` versions for these dependencies, and change the two requirements to `1.0.x-dev` in that test root only. Run `composer update --no-plugins --no-scripts` and `composer test`. See `.github/workflows/ci.yml` for reproducible checkout and install steps. The test runner always exercises real Linux filesystem operations and a native-resource test stream factory; it also exercises the real Guzzle factory when installed. Run unprivileged to enable the permission-specific tests.
+
+The local offline fixture does not establish a Composer installation or Guzzle compatibility. See [verification](docs/verification.md) for executed tests and limits.
+
+## Scope of this stage
+
+No writable, deletion, copy/move, locking, atomic-write, or conditional-write capabilities are advertised. Those operations need separate concurrency, crash/failure and security contracts and tests. No integration into existing applications or release publication has been performed.
