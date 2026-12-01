@@ -41,7 +41,7 @@ final class LocalSync
     }
 
     /** @param resource $handle */
-    public static function close($handle, bool $published, ?\Throwable $failure): void
+    public static function close($handle, ?bool $published, ?\Throwable $failure): void
     {
         try {
             if (!@fclose($handle)) throw new WriteException('Cannot close native mutation resource.');

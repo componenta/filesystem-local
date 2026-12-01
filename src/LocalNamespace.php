@@ -256,6 +256,26 @@ final class LocalNamespace
         return $handle;
     }
 
+    /** @return array{resource, int} Verified existing file in native append mode, original byte size. */
+    public function openAppend(StoragePath $path): array
+    {
+        [$native, $before] = $this->requireEntry($path, false);
+        $handle = @fopen($native, 'ab');
+        if ($handle === false) throw new WriteException('Unable to open local file for append.');
+        try {
+            $actual = fstat($handle);
+            [, $after] = $this->requireEntry($path, false);
+            if ($actual === false || self::kind($actual) !== self::FILE || $actual['nlink'] !== 1
+                || !self::sameEntry($before, $actual) || !self::sameEntry($after, $actual)) {
+                throw new UnsafeEntryException('Native file identity changed during append open.');
+            }
+            return [$handle, $actual['size']];
+        } catch (\Throwable $failure) {
+            LocalSync::close($handle, false, $failure);
+            throw $failure;
+        }
+    }
+
     /** @return \Generator<int, string> */
     public function names(string $native): \Generator
     {

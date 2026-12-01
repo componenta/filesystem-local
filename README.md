@@ -65,3 +65,14 @@ $storage->recoverStaging('products/123', $selectedName);
 ```
 
 Discovery includes active and unverified names; do not treat it as permission to delete. Recovery coordinates through the exclusive topology barrier and rejects unsupported, legacy, malformed or unverified containers. See [the recovery contract](docs/mutations.md#explicit-staging-recovery). It does not certify durability after power loss.
+
+## Appending large files
+
+```php
+use Componenta\Filesystem\Local\AppendMode;
+
+$file->append($content); // Default: atomic replacement.
+$file->append($content, AppendMode::InPlace); // Native append; no rewrite.
+```
+
+In-place append preserves the existing inode and permissions, avoids staging and does not require reading old content. It can expose a partial append on failure. Do not retry an `InPlaceAppendException` or a post-write synchronization/cleanup failure blindly. See [append semantics](docs/mutations.md#append-modes).

@@ -6,7 +6,7 @@ namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{StoragePath, WriteMode};
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, FilesystemExceptionInterface, InvalidOperationException, SizeLimitExceededException, WriteException};
-use Componenta\Filesystem\Local\Exception\{MutationCleanupException, PublicationSyncException};
+use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationCleanupException, PublicationSyncException};
 use Componenta\Stdlib\ResourceStreamWriter;
 use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
@@ -115,15 +115,45 @@ final readonly class LocalMutation
         if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($target), true);
     }
 
-    public function append(WritableLocalFile $file, string $content): void
+    public function append(WritableLocalFile $file, string $content, AppendMode $mode): void
     {
-        $this->locked(function () use ($file, $content): void {
+        $this->locked(function () use ($file, $content, $mode): void {
+            if ($mode === AppendMode::InPlace) {
+                $this->appendInPlace($file->path, $content);
+                return;
+            }
             $chunks = (function () use ($file, $content): \Generator {
                 if ($file->exists()) yield from $file->readChunks(65536, null);
                 yield $content;
             })();
             $this->replace($file->path, $chunks, WriteMode::Upsert);
         }, $file->path);
+    }
+
+    private function appendInPlace(StoragePath $path, string $content): void
+    {
+        [, $entry] = $this->namespace->target($path);
+        if ($entry === null) {
+            // A new file needs no in-place optimization; preserve private, atomic creation.
+            $this->replace($path, [$content], WriteMode::Create);
+            return;
+        }
+        if (($entry['mode'] & 0170000) !== 0100000) throw new EntryTypeMismatchException('Cannot append to a directory.');
+        if ($content === '') return;
+        [$handle, $originalSize] = $this->namespace->openAppend($path);
+        $failure = null;
+        $completed = false;
+        try {
+            ResourceStreamWriter::write($handle, $content);
+            if (!@fflush($handle)) throw new WriteException('Cannot flush appended content.');
+            $completed = true;
+            if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::resource($handle, true);
+        } catch (\Throwable $e) {
+            $failure = $completed ? $e : new InPlaceAppendException($originalSize, strlen($content), $e);
+            throw $failure;
+        } finally {
+            LocalSync::close($handle, $completed ? true : null, $failure);
+        }
     }
 
     public function copy(WritableLocalFile $source, StoragePath $destination): void

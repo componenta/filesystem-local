@@ -25,7 +25,8 @@ final class WritableLocalFile extends LocalFile implements ConditionalWritableFi
         $chunks = StreamReader::readChunks($stream, maxBytes: $maxBytes, mode: StreamReadMode::Consume);
         $this->mutation->write($this->path, $chunks, WriteMode::Upsert);
     }
-    public function append(string $content): void { $this->mutation->append($this, $content); }
+    /** In-place append is adapter-specific and can expose partial writes on failure. */
+    public function append(string $content, AppendMode $mode = AppendMode::Atomic): void { $this->mutation->append($this, $content, $mode); }
     public function delete(): void { $this->mutation->delete($this->path, false); }
     public function copyTo(StoragePath $destination): self
     {
