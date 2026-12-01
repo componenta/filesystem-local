@@ -50,6 +50,21 @@ final class LocalNamespace
         return $stat;
     }
 
+    /** Validate a logical address without requiring it to exist. */
+    public function nativePath(StoragePath $path): string
+    {
+        if ($path->isRoot) return $this->root;
+        $native = $this->root;
+        if (strlen($native) + 1 + strlen($path->value) > 4095) throw new InvalidPathException('Native path exceeds Linux pathname limit.');
+        $segments = explode('/', $path->value);
+        foreach ($segments as $segment) {
+            if (strlen($segment) > 255 || str_starts_with($segment, self::STAGING_PREFIX)) {
+                throw new InvalidPathException('Unsupported native path component.');
+            }
+        }
+        return $native . '/' . $path->value;
+    }
+
     /**
      * Validate every native component before access. If lstat fails, prove absence by
      * enumerating the already verified parent rather than masking permission or I/O errors.
@@ -60,13 +75,8 @@ final class LocalNamespace
         $stat = $this->rootStat();
         $native = $this->root;
         if ($path->isRoot) return [$native, $stat];
-        if (strlen($native) + 1 + strlen($path->value) > 4095) throw new InvalidPathException('Native path exceeds Linux pathname limit.');
+        $this->nativePath($path);
         $segments = explode('/', $path->value);
-        foreach ($segments as $segment) {
-            if (strlen($segment) > 255 || str_starts_with($segment, self::STAGING_PREFIX)) {
-                throw new InvalidPathException('Unsupported native path component.');
-            }
-        }
         foreach ($segments as $segment) {
             if (self::kind($stat) !== self::DIRECTORY) return null;
             $parent = $native;

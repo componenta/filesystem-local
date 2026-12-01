@@ -86,12 +86,12 @@ final readonly class LocalMutation
                 throw new WriteException('Cannot consume input stream.', previous: $e);
             }
             if (!@fflush($handle)) throw new WriteException('Cannot flush staged content.');
-            if ($this->publicationMode === FilePublicationMode::Synced) $this->syncResource($handle, false);
+            if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::resource($handle, false);
             if (!@fclose($handle)) throw new WriteException('Cannot close staged content.');
             $handle = null;
             if (!@rename($temporary, $target)) throw new WriteException('Cannot publish staged content.');
             $committed = true;
-            if ($this->publicationMode === FilePublicationMode::Synced) $this->syncDirectory($directory);
+            if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory($directory, true);
         } catch (\Throwable $e) {
             $failure = $e;
             throw $e;
@@ -102,38 +102,7 @@ final readonly class LocalMutation
             if (!@rmdir($directory)) $ok = false;
             if (!$ok) throw new MutationCleanupException($committed, $failure);
         }
-        if ($this->publicationMode === FilePublicationMode::Synced) $this->syncDirectory(dirname($target));
-    }
-
-    /** @param resource $handle */
-    private function syncResource($handle, bool $published): void
-    {
-        try {
-            $synced = @fsync($handle);
-        } catch (\Throwable $failure) {
-            throw new PublicationSyncException($published, $failure);
-        }
-        if (!$synced) throw new PublicationSyncException($published);
-    }
-
-    /** Synchronize a directory after publication, preserving its failure if close also fails. */
-    private function syncDirectory(string $path): void
-    {
-        try {
-            $handle = @fopen($path, 'rb');
-        } catch (\Throwable $failure) {
-            throw new PublicationSyncException(true, $failure);
-        }
-        if ($handle === false) throw new PublicationSyncException(true);
-        $failure = null;
-        try {
-            $this->syncResource($handle, true);
-        } catch (\Throwable $e) {
-            $failure = $e;
-            throw $e;
-        } finally {
-            if (!@fclose($handle)) throw new MutationCleanupException(true, $failure);
-        }
+        if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($target), true);
     }
 
     public function append(WritableLocalFile $file, string $content): void
@@ -167,6 +136,21 @@ final readonly class LocalMutation
             if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
             if (!@rename($native, $target)) throw new WriteException('Cannot move local file.');
         }, $source, $destination);
+    }
+
+    public function copyDirectory(StoragePath $source, StoragePath $destination): void
+    {
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode))->copy($source, $destination));
+    }
+
+    public function moveDirectory(StoragePath $source, StoragePath $destination): void
+    {
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode))->move($source, $destination));
+    }
+
+    public function deleteRecursively(StoragePath $path): void
+    {
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode))->delete($path));
     }
 
     public function createDirectory(StoragePath $path, bool $recursive): void

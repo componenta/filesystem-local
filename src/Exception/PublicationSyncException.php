@@ -12,7 +12,7 @@ final class PublicationSyncException extends \RuntimeException implements Filesy
     public function __construct(public readonly bool $published, ?\Throwable $previous = null)
     {
         parent::__construct(
-            $published ? 'File was published, but synchronization failed.' : 'Synchronization failed before file publication.',
+            $published ? 'Resource was published, but synchronization failed.' : 'Synchronization failed before resource publication.',
             previous: $previous,
         );
     }
