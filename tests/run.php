@@ -8,28 +8,10 @@ use Componenta\Filesystem\Local\Exception\UnsafeEntryException;
 use Componenta\Filesystem\Local\LocalFilesystem;
 use Componenta\Filesystem\Local\Tests\{NativeStream, NativeStreamFactory};
 
-error_reporting(E_ALL);
-set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
-    if (!(error_reporting() & $severity)) return false;
-    throw new ErrorException($message, 0, $severity, $file, $line);
-});
-require getenv('COMPONENTA_TEST_AUTOLOAD') ?: dirname(__DIR__).'/vendor/autoload.php';
-require __DIR__.'/NativeStreamFactory.php';
-spl_autoload_register(static function (string $class): void {
-    $prefix = 'Componenta\\Filesystem\\Local\\';
-    if (!str_starts_with($class,$prefix)) return;
-    $path = dirname(__DIR__).'/src/'.str_replace('\\','/',substr($class,strlen($prefix))).'.php';
-    if (is_file($path)) require $path;
-});
-$checks=0;
-function same(mixed $expected,mixed $actual): void { ++$GLOBALS['checks']; if($expected!==$actual)throw new RuntimeException(var_export([$expected,$actual],true)); }
-function fails(string $type,callable $call): void { ++$GLOBALS['checks']; try{$call();}catch(Throwable $e){if($e instanceof $type)return;throw $e;}throw new RuntimeException('Expected '.$type); }
-function paths(iterable $it): array { $result=array_map(static fn(FilesystemEntryInterface $entry)=>$entry->path->value,iterator_to_array($it,false));sort($result,SORT_STRING);return $result; }
-function removeTree(string $path): void { if(is_link($path)||!is_dir($path)){unlink($path);return;} foreach(scandir($path) as $name){if($name!=='.'&&$name!=='..')removeTree($path.'/'.$name);}rmdir($path); }
+require __DIR__.'/bootstrap.php';
 $base=sys_get_temp_dir().'/componenta-local-'.bin2hex(random_bytes(12)); mkdir($base,0700); $root=$base.'/root'; mkdir($root,0700);
 try {
     mkdir($root.'/a'); file_put_contents($root.'/a/f.txt',"a\r\n\nlast\0"); file_put_contents($root.'/0',''); file_put_contents($base.'/outside','secret');
-    $factories=[new NativeStreamFactory()]; if(class_exists(GuzzleHttp\Psr7\HttpFactory::class))$factories[]=new GuzzleHttp\Psr7\HttpFactory();
     foreach($factories as $factory){
         $fs=new LocalFilesystem($root,$factory); $file=$fs->file('a/f.txt');
         same(true,$fs->root->exists()); same(true,$file->exists()); same(false,$file instanceof WritableFileInterface); same(false,$fs->file('missing/a')->exists()); same(false,$fs->directory('a/f.txt')->exists()); same(false,$fs->file('a')->exists()); same(false,$fs->file('a/f.txt/x')->exists());

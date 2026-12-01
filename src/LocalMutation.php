@@ -1,0 +1,159 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Filesystem\Local;
+
+use Componenta\Filesystem\{StoragePath, WriteMode};
+use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, SizeLimitExceededException, WriteException};
+use Componenta\Filesystem\Local\Exception\MutationCleanupException;
+use Componenta\Stdlib\ResourceStreamWriter;
+use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
+
+/** @internal All mutation operations cooperate through one root-inode flock. */
+final readonly class LocalMutation
+{
+    public function __construct(private LocalNamespace $namespace) {}
+
+    /** @param callable(): void $operation */
+    private function locked(callable $operation): void
+    {
+        $lock = $this->namespace->lock();
+        $failure = null;
+        $completed = false;
+        try {
+            $operation();
+            $completed = true;
+        } catch (\Throwable $e) {
+            $failure = $e;
+            throw $e;
+        } finally {
+            if (!@fclose($lock)) throw new MutationCleanupException($completed ? true : ($failure instanceof MutationCleanupException ? $failure->committed : null), $failure);
+        }
+    }
+
+    /** @param iterable<string> $chunks */
+    public function write(StoragePath $path, iterable $chunks, WriteMode $mode): void
+    {
+        $this->locked(fn() => $this->replace($path, $chunks, $mode));
+    }
+
+    /** @param iterable<string> $chunks */
+    private function replace(StoragePath $path, iterable $chunks, WriteMode $mode): void
+    {
+        [$target, $entry] = $this->namespace->target($path);
+        if ($entry !== null && ($entry['mode'] & 0170000) !== 0100000) throw new EntryTypeMismatchException('Cannot write a directory.');
+        if ($entry !== null && $mode === WriteMode::Create) throw new EntryAlreadyExistsException('File already exists.');
+        if ($entry === null && $mode === WriteMode::Replace) throw new EntryNotFoundException('File does not exist.');
+        $this->stage($target, $chunks);
+    }
+
+    /** @param iterable<string> $chunks */
+    private function stage(string $target, iterable $chunks): void
+    {
+        $directory = dirname($target) . '/' . LocalNamespace::STAGING_PREFIX . bin2hex(random_bytes(16));
+        if (!@mkdir($directory, 0700)) throw new WriteException('Cannot create private staging directory.');
+        $temporary = $directory . '/data';
+        $handle = null;
+        $created = false;
+        $committed = false;
+        $failure = null;
+        try {
+            $handle = @fopen($temporary, 'x+b');
+            if ($handle === false) throw new WriteException('Cannot create staging file.');
+            $created = true;
+            if (!@chmod($temporary, 0600)) throw new WriteException('Cannot set private staging file permissions.');
+            try {
+                ResourceStreamWriter::writeChunks($handle, $chunks);
+            } catch (StreamSizeLimitException $e) {
+                throw new SizeLimitExceededException('Input stream exceeds byte limit.', previous: $e);
+            } catch (StreamExceptionInterface $e) {
+                throw new WriteException('Cannot consume input stream.', previous: $e);
+            } catch (ResourceStreamWriteExceptionInterface $e) {
+                throw new WriteException('Cannot write staged content.', previous: $e);
+            }
+            if (!@fflush($handle)) throw new WriteException('Cannot flush staged content.');
+            if (!@fclose($handle)) throw new WriteException('Cannot close staged content.');
+            $handle = null;
+            if (!@rename($temporary, $target)) throw new WriteException('Cannot publish staged content.');
+            $committed = true;
+        } catch (\Throwable $e) {
+            $failure = $e;
+            throw $e;
+        } finally {
+            $ok = true;
+            if (is_resource($handle) && !@fclose($handle)) $ok = false;
+            if ($created && !$committed && !@unlink($temporary)) $ok = false;
+            if (!@rmdir($directory)) $ok = false;
+            if (!$ok) throw new MutationCleanupException($committed, $failure);
+        }
+    }
+
+    public function append(WritableLocalFile $file, string $content): void
+    {
+        $this->locked(function () use ($file, $content): void {
+            $chunks = (function () use ($file, $content): \Generator {
+                if ($file->exists()) yield from $file->readChunks(65536, null);
+                yield $content;
+            })();
+            $this->replace($file->path, $chunks, WriteMode::Upsert);
+        });
+    }
+
+    public function copy(WritableLocalFile $source, StoragePath $destination): void
+    {
+        if ($source->path->equals($destination)) throw new InvalidOperationException('Cannot copy a file onto itself.');
+        $this->locked(function () use ($source, $destination): void {
+            $this->namespace->requireEntry($source->path, false);
+            [$target, $existing] = $this->namespace->target($destination);
+            if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
+            $this->stage($target, $source->readChunks(65536, null));
+        });
+    }
+
+    public function moveFile(StoragePath $source, StoragePath $destination): void
+    {
+        if ($source->equals($destination)) throw new InvalidOperationException('Cannot move a file onto itself.');
+        $this->locked(function () use ($source, $destination): void {
+            [$native] = $this->namespace->requireEntry($source, false);
+            [$target, $existing] = $this->namespace->target($destination);
+            if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
+            if (!@rename($native, $target)) throw new WriteException('Cannot move local file.');
+        });
+    }
+
+    public function createDirectory(StoragePath $path, bool $recursive): void
+    {
+        $this->locked(function () use ($path, $recursive): void {
+            $missing = [];
+            $current = $path;
+            while (($entry = $this->namespace->lookup($current)) === null) {
+                $missing[] = $current;
+                $current = $current->parent ?? throw new InvalidOperationException('Storage root is missing.');
+                if (!$recursive) break;
+            }
+            $this->namespace->requireEntry($current, true);
+            foreach (array_reverse($missing) as $child) {
+                [$target] = $this->namespace->target($child);
+                if (!@mkdir($target, 0700)) throw new WriteException('Cannot create local directory.');
+            }
+        });
+    }
+
+    public function delete(StoragePath $path, bool $directory): void
+    {
+        if ($path->isRoot) throw new InvalidOperationException('Cannot delete storage root.');
+        $this->locked(function () use ($path, $directory): void {
+            if ($this->namespace->lookup($path) === null) return;
+            [$native] = $this->namespace->requireEntry($path, $directory);
+            if ($directory) {
+                foreach ($this->namespace->names($native) as $name) {
+                    throw new DirectoryNotEmptyException('Directory is not empty.');
+                }
+                if (!@rmdir($native)) throw new WriteException('Cannot delete local directory.');
+            } elseif (!@unlink($native)) {
+                throw new WriteException('Cannot delete local file.');
+            }
+        });
+    }
+}

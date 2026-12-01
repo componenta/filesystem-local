@@ -25,6 +25,12 @@ jobs:
           ref: d9b97e92c5ab8b88864d200c6a3cde7c945a270c
           path: .ci/stream-reader
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: componenta/resource-stream-writer
+          ref: 1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e
+          path: .ci/resource-stream-writer
+          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -35,7 +41,8 @@ jobs:
         run: |
           composer config repositories.core '{"type":"path","url":".ci/filesystem","options":{"symlink":false,"versions":{"componenta/filesystem":"1.0.x-dev"}}}'
           composer config repositories.reader '{"type":"path","url":".ci/stream-reader","options":{"symlink":false,"versions":{"componenta/stream-reader":"1.0.x-dev"}}}'
-          composer require --no-update --no-plugins --no-scripts 'componenta/filesystem:1.0.x-dev' 'componenta/stream-reader:1.0.x-dev'
+          composer config repositories.writer '{"type":"path","url":".ci/resource-stream-writer","options":{"symlink":false,"versions":{"componenta/resource-stream-writer":"1.0.x-dev"}}}'
+          composer require --no-update --no-plugins --no-scripts 'componenta/filesystem:1.0.x-dev' 'componenta/stream-reader:1.0.x-dev' 'componenta/resource-stream-writer:1.0.x-dev'
       - run: composer update --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts
       - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: composer test

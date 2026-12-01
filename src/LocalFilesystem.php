@@ -9,12 +9,12 @@ use Componenta\Filesystem\Exception\InvalidOperationException;
 use Psr\Http\Message\StreamFactoryInterface;
 
 /** Read-only adapter for an application-controlled local directory. */
-final class LocalFilesystem implements FilesystemInterface, DirectoryEntrySourceInterface
+class LocalFilesystem implements FilesystemInterface, DirectoryEntrySourceInterface
 {
     public LocalDirectory $root { get => $this->directory(); }
-    private readonly LocalNamespace $namespace;
+    protected readonly LocalNamespace $namespace;
 
-    public function __construct(string $root, private readonly StreamFactoryInterface $streams)
+    public function __construct(string $root, protected readonly StreamFactoryInterface $streams)
     {
         $this->namespace = new LocalNamespace($root);
     }

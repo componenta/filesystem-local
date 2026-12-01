@@ -11,6 +11,7 @@ use Componenta\Filesystem\Local\Exception\UnsafeEntryException;
 /** @internal Trusted Linux namespace. Not a security sandbox against concurrent hostile renames. */
 final class LocalNamespace
 {
+    public const string STAGING_PREFIX = '.componenta-tmp-';
     private const int MASK = 0170000;
     private const int DIRECTORY = 0040000;
     private const int FILE = 0100000;
@@ -54,14 +55,18 @@ final class LocalNamespace
      * enumerating the already verified parent rather than masking permission or I/O errors.
      * @return array{string, array<string|int, int>}|null
      */
-    private function lookup(StoragePath $path): ?array
+    public function lookup(StoragePath $path): ?array
     {
         $stat = $this->rootStat();
         $native = $this->root;
         if ($path->isRoot) return [$native, $stat];
         if (strlen($native) + 1 + strlen($path->value) > 4095) throw new InvalidPathException('Native path exceeds Linux pathname limit.');
         $segments = explode('/', $path->value);
-        foreach ($segments as $segment) if (strlen($segment) > 255) throw new InvalidPathException('Native component exceeds 255 bytes.');
+        foreach ($segments as $segment) {
+            if (strlen($segment) > 255 || str_starts_with($segment, self::STAGING_PREFIX)) {
+                throw new InvalidPathException('Unsupported native path component.');
+            }
+        }
         foreach ($segments as $segment) {
             if (self::kind($stat) !== self::DIRECTORY) return null;
             $parent = $native;
@@ -74,6 +79,7 @@ final class LocalNamespace
                 }
                 return null;
             }
+            if ($stat['dev'] !== $this->device) throw new UnsafeEntryException('Cross-device entries are not supported.');
             $kind = self::kind($stat);
             if ($kind !== self::DIRECTORY && $kind !== self::FILE) throw new UnsafeEntryException('Symbolic links and special filesystem entries are not supported.');
             // Avoid exposing files that already have multiple native names.
@@ -83,7 +89,7 @@ final class LocalNamespace
     }
 
     /** @return array{string, array<string|int, int>} */
-    private function requireEntry(StoragePath $path, bool $directory): array
+    public function requireEntry(StoragePath $path, bool $directory): array
     {
         $entry = $this->lookup($path);
         if ($entry === null) throw new EntryNotFoundException('Storage entry does not exist.');
@@ -95,6 +101,39 @@ final class LocalNamespace
     {
         $entry = $this->lookup($path);
         return $entry !== null && self::kind($entry[1]) === ($directory ? self::DIRECTORY : self::FILE);
+    }
+
+    /** @return array{string, array<string|int, int>|null} */
+    public function target(StoragePath $path): array
+    {
+        $parent = $path->parent ?? throw new \Componenta\Filesystem\Exception\InvalidOperationException('Cannot mutate storage root.');
+        $entry = $this->lookup($path);
+        [$directory] = $this->requireEntry($parent, true);
+        return [$directory . '/' . $path->basename, $entry[1] ?? null];
+    }
+
+    /** @return resource Exclusive nonblocking lock on the stable root inode. */
+    public function lock()
+    {
+        $before = $this->rootStat();
+        $handle = @fopen($this->root, 'rb');
+        if ($handle === false) throw new \Componenta\Filesystem\Exception\WriteException('Cannot open storage root for coordination.');
+        try {
+            $actual = fstat($handle);
+            if ($actual === false || !self::sameEntry($before, $actual) || self::kind($actual) !== self::DIRECTORY) {
+                throw new UnsafeEntryException('Root identity changed during lock acquisition.');
+            }
+            $wouldBlock = 0;
+            if (!@flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
+                if ($wouldBlock === 1) throw new Exception\MutationBusyException('Another local mutation owns the root lock.');
+                throw new \Componenta\Filesystem\Exception\WriteException('Cannot acquire storage root lock.');
+            }
+            $this->rootStat();
+            return $handle;
+        } catch (\Throwable $failure) {
+            fclose($handle);
+            throw $failure;
+        }
     }
 
     public function fileSize(StoragePath $path): int { return $this->requireEntry($path, false)[1]['size']; }
@@ -119,7 +158,7 @@ final class LocalNamespace
     }
 
     /** @return \Generator<int, string> */
-    private function names(string $native): \Generator
+    public function names(string $native): \Generator
     {
         $handle = @opendir($native);
         if ($handle === false) throw new ReadException('Unable to enumerate native directory.');
@@ -140,6 +179,7 @@ final class LocalNamespace
     {
         [$native] = $this->requireEntry($path, true);
         foreach ($this->names($native) as $name) {
+            if (str_starts_with($name, self::STAGING_PREFIX)) continue;
             $child = $path->join($name);
             $entry = $this->lookup($child);
             if ($entry === null) continue; // An entry may disappear between listing and inspection.

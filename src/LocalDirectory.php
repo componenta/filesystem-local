@@ -6,7 +6,7 @@ namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{DirectoryInterface, DirectoryIterator, StoragePath};
 
-final class LocalDirectory implements DirectoryInterface
+class LocalDirectory implements DirectoryInterface
 {
     public string $name { get => $this->path->basename; }
     public ?self $parent { get => $this->path->parent === null ? null : $this->filesystem->directory($this->path->parent); }

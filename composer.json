@@ -1,18 +1,19 @@
 {
     "name": "componenta/filesystem-local",
-    "description": "Read-only local filesystem adapter for trusted Linux storage roots",
+    "description": "Local filesystem adapter for trusted Linux storage roots",
     "type": "library",
     "license": "MIT",
     "require": {
         "php": "^8.4",
         "componenta/filesystem": "^1.0",
         "componenta/stream-reader": "^1.0",
+        "componenta/resource-stream-writer": "^1.0",
         "psr/http-factory": "^1.1"
     },
     "require-dev": {
         "guzzlehttp/psr7": "^2.7"
     },
     "autoload": {"psr-4": {"Componenta\\Filesystem\\Local\\": "src/"}},
-    "scripts": {"test": "@php tests/run.php"},
+    "scripts": {"test": ["@php tests/run.php", "@php tests/write.php"]},
     "extra": {"branch-alias": {"dev-main": "1.0.x-dev"}}
 }

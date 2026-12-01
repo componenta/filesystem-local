@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Filesystem\Local;
+
+use Componenta\Filesystem\{AppendableFileInterface, ConditionalWritableFileInterface, CopyableFileInterface, DeletableFileInterface, MovableFileInterface, StoragePath, WriteMode};
+use Componenta\Stdlib\{StreamReader, StreamReadMode};
+use Psr\Http\Message\{StreamFactoryInterface, StreamInterface};
+
+final class WritableLocalFile extends LocalFile implements ConditionalWritableFileInterface, AppendableFileInterface, CopyableFileInterface, MovableFileInterface, DeletableFileInterface
+{
+    public WritableLocalDirectory $parent { get => $this->writable->directory($this->path->parent ?? throw new \LogicException('Unexpected root file.')); }
+
+    /** @internal Obtain handles from WritableLocalFilesystem. */
+    public function __construct(private readonly WritableLocalFilesystem $writable, LocalNamespace $namespace, StoragePath $path, StreamFactoryInterface $streams, private readonly LocalMutation $mutation)
+    {
+        parent::__construct($writable, $namespace, $path, $streams);
+    }
+
+    public function write(string $content): void { $this->writeWithMode($content, WriteMode::Upsert); }
+    public function writeWithMode(string $content, WriteMode $mode): void { $this->mutation->write($this->path, [$content], $mode); }
+    public function writeStream(StreamInterface $stream, ?int $maxBytes = null): void
+    {
+        $chunks = StreamReader::readChunks($stream, maxBytes: $maxBytes, mode: StreamReadMode::Consume);
+        $this->mutation->write($this->path, $chunks, WriteMode::Upsert);
+    }
+    public function append(string $content): void { $this->mutation->append($this, $content); }
+    public function delete(): void { $this->mutation->delete($this->path, false); }
+    public function copyTo(StoragePath $destination): self
+    {
+        $this->mutation->copy($this, $destination);
+        return $this->writable->file($destination);
+    }
+    public function moveTo(StoragePath $destination): self
+    {
+        $this->mutation->moveFile($this->path, $destination);
+        return $this->writable->file($destination);
+    }
+}

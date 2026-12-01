@@ -1,6 +1,6 @@
 # Componenta Filesystem Local
 
-Development-stage **read-only** Linux adapter for [Componenta Filesystem](https://github.com/componenta/filesystem). PHP 8.4+, PSR-17 stream factory, Componenta StreamReader.
+Development-stage Linux adapter (read-only and writable storage variants) for [Componenta Filesystem](https://github.com/componenta/filesystem). PHP 8.4+, PSR-17 stream factory, Componenta StreamReader and ResourceStreamWriter.
 
 ```php
 use Componenta\Filesystem\Local\LocalFilesystem;
@@ -34,11 +34,24 @@ The production Composer manifest declares intended stable version ranges. No sta
 
 - `componenta/filesystem`: `2a8b8db8bb16325f9398052cc49d9b6479022161`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
+- `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 
-Use a disposable development checkout, configure explicit path repositories with `1.0.x-dev` versions for these dependencies, and change the two requirements to `1.0.x-dev` in that test root only. Run `composer update --no-plugins --no-scripts` and `composer test`. See `.github/workflows/ci.yml` for reproducible checkout and install steps. The test runner always exercises real Linux filesystem operations and a native-resource test stream factory; it also exercises the real Guzzle factory when installed. Run unprivileged to enable the permission-specific tests.
+Use a disposable development checkout, configure explicit path repositories with `1.0.x-dev` versions for these dependencies, and change the three requirements to `1.0.x-dev` in that test root only. Run `composer update --no-plugins --no-scripts` and `composer test`. See `.github/workflows/ci.yml` for reproducible checkout and install steps. The test runner always exercises real Linux filesystem operations and a native-resource test stream factory; it also exercises the real Guzzle factory when installed. Run unprivileged to enable the permission-specific tests.
 
 The local offline fixture does not establish a Composer installation or Guzzle compatibility. See [verification](docs/verification.md) for executed tests and limits.
 
-## Scope of this stage
+## Writable storage
 
-No writable, deletion, copy/move, locking, atomic-write, or conditional-write capabilities are advertised. Those operations need separate concurrency, crash/failure and security contracts and tests. No integration into existing applications or release publication has been performed.
+```php
+use Componenta\Filesystem\Local\WritableLocalFilesystem;
+use Componenta\Filesystem\WriteMode;
+use GuzzleHttp\Psr7\HttpFactory;
+
+$storage = new WritableLocalFilesystem('/srv/app/uploads', new HttpFactory());
+$storage->directory('products/123')->create(recursive: true);
+$file = $storage->file('products/123/data.txt');
+$file->writeWithMode('content', WriteMode::Create);
+$file->append("\nmore");
+```
+
+`LocalFilesystem` remains read-only. `WritableLocalFilesystem` adds upsert, conditional create/replace, stream writes, append, same-storage file copy/move and deletion, explicit directory creation and empty-directory deletion. File handles remain immutable; copy and move return destination handles. Parent directories must exist unless explicitly created. See [mutation semantics](docs/mutations.md) before deploying writable storage. Recursive directory deletion, directory copy/move, cross-storage transfer, Windows support and application integration are not implemented. No release has been published.

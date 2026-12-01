@@ -11,7 +11,7 @@ use Componenta\Stdlib\{StreamReader, StreamReadMode};
 use Componenta\Stdlib\Exception\{StreamLineSizeLimitException, StreamSizeLimitException};
 use Psr\Http\Message\{StreamFactoryInterface, StreamInterface};
 
-final class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInterface, FileReadSourceInterface
+class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInterface, FileReadSourceInterface
 {
     public string $name { get => $this->path->basename; }
     public ?string $extension { get => $this->path->extension; }
