@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\StoragePath;
-use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException};
-use Componenta\Filesystem\Local\Exception\UnsafeEntryException;
+use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, WriteException};
+use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, UnsafeEntryException};
 
 /** @internal Trusted Linux namespace. Not a security sandbox against concurrent hostile renames. */
 final class LocalNamespace
@@ -121,40 +121,108 @@ final class LocalNamespace
         return $now;
     }
 
-    /** @return resource Exclusive root-inode lock with an optional bounded wait. */
-    public function lock(int $waitMilliseconds = 0)
+    /**
+     * An empty path set requests the exclusive topology barrier. File mutations
+     * share the root barrier and exclusively lock their existing direct parents,
+     * except when a direct parent is the root itself (exclusive root fallback).
+     * @param list<StoragePath> $filePaths
+     * @return list<resource>
+     */
+    public function lock(int $waitMilliseconds = 0, array $filePaths = []): array
     {
         if ($waitMilliseconds < 0 || $waitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
         }
-        $before = $this->rootStat();
-        $handle = @fopen($this->root, 'rb');
-        if ($handle === false) throw new \Componenta\Filesystem\Exception\WriteException('Cannot open storage root for coordination.');
-        try {
-            $actual = fstat($handle);
-            if ($actual === false || !self::sameEntry($before, $actual) || self::kind($actual) !== self::DIRECTORY) {
-                throw new UnsafeEntryException('Root identity changed during lock acquisition.');
+        $parents = [];
+        $exclusive = $filePaths === [];
+        foreach ($filePaths as $path) {
+            $parent = $path->parent;
+            if ($parent === null || $parent->isRoot) {
+                $exclusive = true;
+                break;
             }
-            $started = $waitMilliseconds === 0 ? null : self::monotonicNanoseconds();
-            $budget = $waitMilliseconds * 1000000;
-            while (true) {
-                $wouldBlock = 0;
-                if (@flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) break;
-                if ($wouldBlock !== 1) throw new \Componenta\Filesystem\Exception\WriteException('Cannot acquire storage root lock.');
-                if ($started === null) throw new Exception\MutationBusyException('Another local mutation owns the root lock.');
-                $remaining = $budget - (self::monotonicNanoseconds() - $started);
-                if ($remaining <= 0) throw new Exception\MutationBusyException('Local mutation lock wait expired.');
-                usleep(min(1000, intdiv($remaining - 1, 1000) + 1));
-                if (self::monotonicNanoseconds() - $started >= $budget) {
-                    throw new Exception\MutationBusyException('Local mutation lock wait expired.');
-                }
+            $parents[] = $parent;
+        }
+        $started = $waitMilliseconds === 0 ? null : self::monotonicNanoseconds();
+        $budget = $waitMilliseconds * 1000000;
+        $locks = [];
+        try {
+            $root = $this->rootStat();
+            $this->lockDirectory($this->root, $root, $exclusive ? LOCK_EX : LOCK_SH, $started, $budget, $locks);
+            $this->rootStat();
+            if ($exclusive) return $locks;
+
+            // Directory topology cannot change under the shared root barrier.
+            // File operations cannot create, remove, or rename a directory.
+            // Missing/non-directory parents cannot become directories until the
+            // barrier is released. Let the actual operation handle those paths.
+            $directories = [];
+            foreach ($parents as $parent) {
+                $entry = $this->lookup($parent);
+                if ($entry === null || self::kind($entry[1]) !== self::DIRECTORY) continue;
+                if (self::sameEntry($entry[1], $root)) throw new UnsafeEntryException('Unexpected alias of the storage root.');
+                // All entries have the same device as the root. Deduplicate
+                // by inode (not path spelling) and acquire in stable order.
+                $directories[$entry[1]['ino']] = $entry;
+            }
+            uksort($directories, static fn(int $a, int $b): int => $a <=> $b);
+            foreach ($directories as [$native, $stat]) {
+                $this->lockDirectory($native, $stat, LOCK_EX, $started, $budget, $locks);
             }
             $this->rootStat();
-            return $handle;
+            return $locks;
         } catch (\Throwable $failure) {
-            fclose($handle);
+            self::releaseLocks($locks, false, $failure);
             throw $failure;
         }
+    }
+
+    /**
+     * @param array<string|int, int> $before
+     * @param list<resource> $locks
+     */
+    private function lockDirectory(string $native, array $before, int $mode, ?int $started, int $budget, array &$locks): void
+    {
+        $handle = @fopen($native, 'rb');
+        if ($handle === false) throw new WriteException('Cannot open directory for mutation coordination.');
+        // Register immediately, even if descriptor validation or acquisition fails.
+        $locks[] = $handle;
+        $actual = fstat($handle);
+        if ($actual === false || !self::sameEntry($before, $actual) || self::kind($actual) !== self::DIRECTORY) {
+            throw new UnsafeEntryException('Directory identity changed during lock acquisition.');
+        }
+        while (true) {
+            $wouldBlock = 0;
+            if (@flock($handle, $mode | LOCK_NB, $wouldBlock)) break;
+            if ($wouldBlock !== 1) throw new WriteException('Cannot acquire directory mutation lock.');
+            if ($started === null) throw new MutationBusyException('Another local mutation owns a conflicting lock.');
+            $remaining = $budget - (self::monotonicNanoseconds() - $started);
+            if ($remaining <= 0) throw new MutationBusyException('Local mutation lock wait expired.');
+            usleep(min(1000, intdiv($remaining - 1, 1000) + 1));
+            if (self::monotonicNanoseconds() - $started >= $budget) {
+                throw new MutationBusyException('Local mutation lock wait expired.');
+            }
+        }
+        clearstatcache(true, $native);
+        $after = @lstat($native);
+        if ($after === false || self::kind($after) !== self::DIRECTORY || !self::sameEntry($actual, $after)) {
+            throw new UnsafeEntryException('Directory identity changed while acquiring lock.');
+        }
+    }
+
+    /** @param list<resource> $locks */
+    public static function releaseLocks(array $locks, ?bool $committed, ?\Throwable $failure): void
+    {
+        $cleanup = null;
+        foreach (array_reverse($locks) as $lock) {
+            try {
+                if (!@fclose($lock)) throw new WriteException('Cannot close directory mutation lock.');
+            } catch (\Throwable $error) {
+                // Never skip the remaining locks, including the root barrier.
+                $cleanup ??= $error;
+            }
+        }
+        if ($cleanup !== null) throw new MutationCleanupException($committed, $failure, $cleanup);
     }
 
     public function fileSize(StoragePath $path): int { return $this->requireEntry($path, false)[1]['size']; }

@@ -10,7 +10,7 @@ use Componenta\Filesystem\Local\Exception\{MutationCleanupException, Publication
 use Componenta\Stdlib\ResourceStreamWriter;
 use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
-/** @internal All mutation operations cooperate through one root-inode flock. */
+/** @internal File mutations share the topology barrier; directory changes own it exclusively. */
 final readonly class LocalMutation
 {
     public function __construct(
@@ -20,9 +20,9 @@ final readonly class LocalMutation
     ) {}
 
     /** @param callable(): void $operation */
-    private function locked(callable $operation): void
+    private function locked(callable $operation, StoragePath ...$filePaths): void
     {
-        $lock = $this->namespace->lock($this->lockWaitMilliseconds);
+        $locks = $this->namespace->lock($this->lockWaitMilliseconds, $filePaths);
         $failure = null;
         $completed = false;
         try {
@@ -32,22 +32,20 @@ final readonly class LocalMutation
             $failure = $e;
             throw $e;
         } finally {
-            if (!@fclose($lock)) {
-                $committed = match (true) {
-                    $completed => true,
-                    $failure instanceof MutationCleanupException => $failure->committed,
-                    $failure instanceof PublicationSyncException => $failure->published,
-                    default => null,
-                };
-                throw new MutationCleanupException($committed, $failure);
-            }
+            $committed = match (true) {
+                $completed => true,
+                $failure instanceof MutationCleanupException => $failure->committed,
+                $failure instanceof PublicationSyncException => $failure->published,
+                default => null,
+            };
+            LocalNamespace::releaseLocks($locks, $committed, $failure);
         }
     }
 
     /** @param iterable<string> $chunks */
     public function write(StoragePath $path, iterable $chunks, WriteMode $mode): void
     {
-        $this->locked(fn() => $this->replace($path, $chunks, $mode));
+        $this->locked(fn() => $this->replace($path, $chunks, $mode), $path);
     }
 
     /** @param iterable<string> $chunks */
@@ -146,7 +144,7 @@ final readonly class LocalMutation
                 yield $content;
             })();
             $this->replace($file->path, $chunks, WriteMode::Upsert);
-        });
+        }, $file->path);
     }
 
     public function copy(WritableLocalFile $source, StoragePath $destination): void
@@ -157,7 +155,7 @@ final readonly class LocalMutation
             [$target, $existing] = $this->namespace->target($destination);
             if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
             $this->stage($target, $source->readChunks(65536, null));
-        });
+        }, $source->path, $destination);
     }
 
     public function moveFile(StoragePath $source, StoragePath $destination): void
@@ -168,7 +166,7 @@ final readonly class LocalMutation
             [$target, $existing] = $this->namespace->target($destination);
             if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
             if (!@rename($native, $target)) throw new WriteException('Cannot move local file.');
-        });
+        }, $source, $destination);
     }
 
     public function createDirectory(StoragePath $path, bool $recursive): void
@@ -203,6 +201,6 @@ final readonly class LocalMutation
             } elseif (!@unlink($native)) {
                 throw new WriteException('Cannot delete local file.');
             }
-        });
+        }, ...($directory ? [] : [$path]));
     }
 }
