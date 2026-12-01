@@ -14,6 +14,6 @@
         "guzzlehttp/psr7": "^2.7"
     },
     "autoload": {"psr-4": {"Componenta\\Filesystem\\Local\\": "src/"}},
-    "scripts": {"test": ["@php tests/run.php", "@php tests/write.php"]},
+    "scripts": {"test": ["@php tests/run.php", "@php tests/write.php", "@php tests/durability.php", "@php tests/lock-wait.php"]},
     "extra": {"branch-alias": {"dev-main": "1.0.x-dev"}}
 }

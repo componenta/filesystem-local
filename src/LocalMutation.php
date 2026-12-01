@@ -5,20 +5,24 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{StoragePath, WriteMode};
-use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, SizeLimitExceededException, WriteException};
-use Componenta\Filesystem\Local\Exception\MutationCleanupException;
+use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, FilesystemExceptionInterface, InvalidOperationException, SizeLimitExceededException, WriteException};
+use Componenta\Filesystem\Local\Exception\{MutationCleanupException, PublicationSyncException};
 use Componenta\Stdlib\ResourceStreamWriter;
 use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
 /** @internal All mutation operations cooperate through one root-inode flock. */
 final readonly class LocalMutation
 {
-    public function __construct(private LocalNamespace $namespace) {}
+    public function __construct(
+        private LocalNamespace $namespace,
+        private FilePublicationMode $publicationMode,
+        private int $lockWaitMilliseconds,
+    ) {}
 
     /** @param callable(): void $operation */
     private function locked(callable $operation): void
     {
-        $lock = $this->namespace->lock();
+        $lock = $this->namespace->lock($this->lockWaitMilliseconds);
         $failure = null;
         $completed = false;
         try {
@@ -28,7 +32,15 @@ final readonly class LocalMutation
             $failure = $e;
             throw $e;
         } finally {
-            if (!@fclose($lock)) throw new MutationCleanupException($completed ? true : ($failure instanceof MutationCleanupException ? $failure->committed : null), $failure);
+            if (!@fclose($lock)) {
+                $committed = match (true) {
+                    $completed => true,
+                    $failure instanceof MutationCleanupException => $failure->committed,
+                    $failure instanceof PublicationSyncException => $failure->published,
+                    default => null,
+                };
+                throw new MutationCleanupException($committed, $failure);
+            }
         }
     }
 
@@ -71,12 +83,17 @@ final readonly class LocalMutation
                 throw new WriteException('Cannot consume input stream.', previous: $e);
             } catch (ResourceStreamWriteExceptionInterface $e) {
                 throw new WriteException('Cannot write staged content.', previous: $e);
+            } catch (\RuntimeException $e) {
+                if ($e instanceof FilesystemExceptionInterface) throw $e;
+                throw new WriteException('Cannot consume input stream.', previous: $e);
             }
             if (!@fflush($handle)) throw new WriteException('Cannot flush staged content.');
+            if ($this->publicationMode === FilePublicationMode::Synced) $this->syncResource($handle, false);
             if (!@fclose($handle)) throw new WriteException('Cannot close staged content.');
             $handle = null;
             if (!@rename($temporary, $target)) throw new WriteException('Cannot publish staged content.');
             $committed = true;
+            if ($this->publicationMode === FilePublicationMode::Synced) $this->syncDirectory($directory);
         } catch (\Throwable $e) {
             $failure = $e;
             throw $e;
@@ -86,6 +103,38 @@ final readonly class LocalMutation
             if ($created && !$committed && !@unlink($temporary)) $ok = false;
             if (!@rmdir($directory)) $ok = false;
             if (!$ok) throw new MutationCleanupException($committed, $failure);
+        }
+        if ($this->publicationMode === FilePublicationMode::Synced) $this->syncDirectory(dirname($target));
+    }
+
+    /** @param resource $handle */
+    private function syncResource($handle, bool $published): void
+    {
+        try {
+            $synced = @fsync($handle);
+        } catch (\Throwable $failure) {
+            throw new PublicationSyncException($published, $failure);
+        }
+        if (!$synced) throw new PublicationSyncException($published);
+    }
+
+    /** Synchronize a directory after publication, preserving its failure if close also fails. */
+    private function syncDirectory(string $path): void
+    {
+        try {
+            $handle = @fopen($path, 'rb');
+        } catch (\Throwable $failure) {
+            throw new PublicationSyncException(true, $failure);
+        }
+        if ($handle === false) throw new PublicationSyncException(true);
+        $failure = null;
+        try {
+            $this->syncResource($handle, true);
+        } catch (\Throwable $e) {
+            $failure = $e;
+            throw $e;
+        } finally {
+            if (!@fclose($handle)) throw new MutationCleanupException(true, $failure);
         }
     }
 

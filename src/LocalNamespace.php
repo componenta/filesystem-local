@@ -112,9 +112,21 @@ final class LocalNamespace
         return [$directory . '/' . $path->basename, $entry[1] ?? null];
     }
 
-    /** @return resource Exclusive nonblocking lock on the stable root inode. */
-    public function lock()
+    private static function monotonicNanoseconds(): int
     {
+        $now = hrtime(true);
+        if (!is_int($now) || $now < 0) {
+            throw new \Componenta\Filesystem\Exception\WriteException('Monotonic nanosecond clock is unavailable.');
+        }
+        return $now;
+    }
+
+    /** @return resource Exclusive root-inode lock with an optional bounded wait. */
+    public function lock(int $waitMilliseconds = 0)
+    {
+        if ($waitMilliseconds < 0 || $waitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
+            throw new \InvalidArgumentException('Invalid lock wait budget.');
+        }
         $before = $this->rootStat();
         $handle = @fopen($this->root, 'rb');
         if ($handle === false) throw new \Componenta\Filesystem\Exception\WriteException('Cannot open storage root for coordination.');
@@ -123,10 +135,19 @@ final class LocalNamespace
             if ($actual === false || !self::sameEntry($before, $actual) || self::kind($actual) !== self::DIRECTORY) {
                 throw new UnsafeEntryException('Root identity changed during lock acquisition.');
             }
-            $wouldBlock = 0;
-            if (!@flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
-                if ($wouldBlock === 1) throw new Exception\MutationBusyException('Another local mutation owns the root lock.');
-                throw new \Componenta\Filesystem\Exception\WriteException('Cannot acquire storage root lock.');
+            $started = $waitMilliseconds === 0 ? null : self::monotonicNanoseconds();
+            $budget = $waitMilliseconds * 1000000;
+            while (true) {
+                $wouldBlock = 0;
+                if (@flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) break;
+                if ($wouldBlock !== 1) throw new \Componenta\Filesystem\Exception\WriteException('Cannot acquire storage root lock.');
+                if ($started === null) throw new Exception\MutationBusyException('Another local mutation owns the root lock.');
+                $remaining = $budget - (self::monotonicNanoseconds() - $started);
+                if ($remaining <= 0) throw new Exception\MutationBusyException('Local mutation lock wait expired.');
+                usleep(min(1000, intdiv($remaining - 1, 1000) + 1));
+                if (self::monotonicNanoseconds() - $started >= $budget) {
+                    throw new Exception\MutationBusyException('Local mutation lock wait expired.');
+                }
             }
             $this->rootStat();
             return $handle;

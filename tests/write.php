@@ -6,7 +6,7 @@ use Componenta\Filesystem\{StoragePath, WriteMode, WritableFileInterface};
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, InvalidPathException, SizeLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\{LocalFilesystem, WritableLocalFilesystem};
 use Componenta\Filesystem\Local\Exception\{MutationBusyException, UnsafeEntryException};
-use Componenta\Filesystem\Local\Tests\NativeStreamFactory;
+use Componenta\Filesystem\Local\Tests\{NativeStream, NativeStreamFactory};
 
 require __DIR__.'/bootstrap.php';
 $core=(new ReflectionClass(StoragePath::class))->getFileName();
@@ -35,6 +35,20 @@ try {
         $input=$factory->createStream('prefix-data');$input->seek(7);$f->writeStream($input,4);same('data',$f->read());same(true,$input->isReadable());same(11,$input->tell());$input->close();
         $input=$factory->createStream(str_repeat('x',131073));fails(SizeLimitExceededException::class,static fn()=>$f->writeStream($input,131072));same('data',$f->read());same(true,$input->isReadable());$input->close();
         $input=$factory->createStream('');$input->close();fails(WriteException::class,static fn()=>$f->writeStream($input));same('data',$f->read());
+        // A PSR-7 implementation may fail during EOF inspection after a full staged block.
+        $faulty = new class($factory->createStream(str_repeat('x', 131072))->detach()) extends NativeStream {
+            private int $eofCalls = 0;
+            public function eof(): bool
+            {
+                if (++$this->eofCalls === 2) throw new RuntimeException('Injected EOF inspection failure.');
+                return parent::eof();
+            }
+        };
+        try {
+            $failure = fails(WriteException::class, static fn() => $f->writeStream($faulty));
+            same('Injected EOF inspection failure.', $failure->getPrevious()?->getMessage());
+            same('data', $f->read()); same(true, $faulty->isReadable()); same(65536, $faulty->tell());
+        } finally { $faulty->close(); }
         same(['.','..','f'],scandir($root));
         $f->append("\0tail");same("data\0tail",$f->read());
         $missing=$fs->file('empty');$missing->append('');same('',$missing->read());$missing->delete();

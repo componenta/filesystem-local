@@ -24,7 +24,7 @@ final class NativeStreamFactory implements StreamFactoryInterface
     }
     public function createStreamFromResource($resource): StreamInterface { return new NativeStream($resource); }
 }
-final class NativeStream implements StreamInterface
+class NativeStream implements StreamInterface
 {
     public static int $openCount = 0;
     /** @param resource|null $resource */
