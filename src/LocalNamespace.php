@@ -152,6 +152,25 @@ final class LocalNamespace
         }
     }
 
+    /** @return list<resource> Shared topology barrier without destination locks. */
+    public function lockTopologyShared(int $waitMilliseconds): array
+    {
+        if ($waitMilliseconds < 0 || $waitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
+            throw new \InvalidArgumentException('Invalid lock wait budget.');
+        }
+        $started = $waitMilliseconds === 0 ? null : self::monotonicNanoseconds();
+        $budget = $waitMilliseconds * 1000000;
+        $locks = [];
+        try {
+            $this->lockNative($this->root, $this->rootStat(), LOCK_SH, $started, $budget, $locks);
+            $this->rootStat();
+            return $locks;
+        } catch (\Throwable $failure) {
+            self::releaseLocks($locks, false, $failure);
+            throw $failure;
+        }
+    }
+
     /**
      * An empty path set requests the exclusive topology barrier. File mutations
      * share the root barrier and lock their existing direct parents (exclusive

@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{StoragePath, WriteMode};
-use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, FilesystemExceptionInterface, InvalidOperationException, SizeLimitExceededException, WriteException};
-use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PublicationSyncException};
+use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, WriteException};
+use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationBusyException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PreparedWriteBusyException, PublicationSyncException, UnsafeEntryException};
 use Componenta\Stdlib\ResourceStreamWriter;
-use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
 /** @internal File mutations share the topology barrier; directory changes own it exclusively. */
 final readonly class LocalMutation
@@ -28,7 +27,16 @@ final readonly class LocalMutation
      */
     private function locked(callable $operation, StoragePath ...$filePaths): mixed
     {
-        $locks = $this->namespace->lock($this->lockWaitMilliseconds, $filePaths, $this->fileMutationLockMode);
+        return $this->underLocks($this->namespace->lock($this->lockWaitMilliseconds, $filePaths, $this->fileMutationLockMode), $operation);
+    }
+
+    /** @template T
+     * @param list<resource> $locks
+     * @param callable(): T $operation
+     * @return T
+     */
+    private function underLocks(array $locks, callable $operation): mixed
+    {
         $failure = null;
         $completed = false;
         try {
@@ -44,6 +52,7 @@ final readonly class LocalMutation
                 $failure instanceof MutationCleanupException => $failure->committed,
                 $failure instanceof PublicationSyncException => $failure->published,
                 $failure instanceof NamespaceSyncException => $failure->completed ? true : null,
+                $failure instanceof PreparedWriteBusyException => false,
                 default => null,
             };
             LocalNamespace::releaseLocks($locks, $committed, $failure);
@@ -57,66 +66,67 @@ final readonly class LocalMutation
     }
 
     /** @param iterable<string> $chunks */
+    public function writePrepared(StoragePath $path, iterable $chunks, WriteMode $mode): void
+    {
+        $parent = $path->parent;
+        // A root child requires exclusive root admission. Never upgrade a held
+        // shared flock: doing so could create a gap in staging protection.
+        if ($parent === null || $parent->isRoot) {
+            $this->write($path, $chunks, $mode);
+            return;
+        }
+        $this->underLocks($this->namespace->lockTopologyShared($this->lockWaitMilliseconds), function () use ($path, $parent, $chunks, $mode): void {
+            $target = $this->namespace->nativePath($path);
+            $this->namespace->requireEntry($parent, true);
+            $this->stage($target, $chunks, $path, $mode);
+        });
+    }
+
+    /** @param iterable<string> $chunks */
     private function replace(StoragePath $path, iterable $chunks, WriteMode $mode): void
+    {
+        $this->stage($this->checkedTarget($path, $mode), $chunks);
+    }
+
+    private function checkedTarget(StoragePath $path, WriteMode $mode): string
     {
         [$target, $entry] = $this->namespace->target($path);
         if ($entry !== null && ($entry['mode'] & 0170000) !== 0100000) throw new EntryTypeMismatchException('Cannot write a directory.');
         if ($entry !== null && $mode === WriteMode::Create) throw new EntryAlreadyExistsException('File already exists.');
         if ($entry === null && $mode === WriteMode::Replace) throw new EntryNotFoundException('File does not exist.');
-        $this->stage($target, $chunks);
+        return $target;
     }
 
     /** @param iterable<string> $chunks */
-    private function stage(string $target, iterable $chunks): void
+    private function stage(string $target, iterable $chunks, ?StoragePath $deferredPath = null, WriteMode $mode = WriteMode::Upsert): void
     {
-        $directory = LocalStaging::pathFor($target);
-        LocalStaging::create($directory);
-        $temporary = $directory . '/' . LocalStaging::PAYLOAD;
-        $handle = null;
-        $created = false;
-        $committed = false;
+        $staged = new LocalStagedFile($target, $this->publicationMode);
         $failure = null;
         try {
-            $handle = @fopen($temporary, 'x+b');
-            if ($handle === false) throw new WriteException('Cannot create staging file.');
-            $created = true;
-            if (!@chmod($temporary, 0600)) throw new WriteException('Cannot set private staging file permissions.');
-            try {
-                ResourceStreamWriter::writeChunks($handle, $chunks);
-            } catch (StreamSizeLimitException $e) {
-                throw new SizeLimitExceededException('Input stream exceeds byte limit.', previous: $e);
-            } catch (StreamExceptionInterface $e) {
-                throw new WriteException('Cannot consume input stream.', previous: $e);
-            } catch (ResourceStreamWriteExceptionInterface $e) {
-                throw new WriteException('Cannot write staged content.', previous: $e);
-            } catch (\RuntimeException $e) {
-                if ($e instanceof FilesystemExceptionInterface) throw $e;
-                throw new WriteException('Cannot consume input stream.', previous: $e);
+            $staged->prepare($chunks);
+            if ($deferredPath === null) {
+                $staged->publish();
+                return;
             }
-            if (!@fflush($handle)) throw new WriteException('Cannot flush staged content.');
-            if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::resource($handle, false);
-            if (!@fclose($handle)) throw new WriteException('Cannot close staged content.');
-            $handle = null;
-            if (!@rename($temporary, $target)) throw new WriteException('Cannot publish staged content.');
-            $committed = true;
-            if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory($directory, true);
+            // Topology protection remains held continuously; the second shared
+            // root acquisition is compatible and keeps the existing lock order.
+            try {
+                $locks = $this->namespace->lock($this->lockWaitMilliseconds, [$deferredPath], $this->fileMutationLockMode);
+            } catch (MutationBusyException $e) {
+                throw new PreparedWriteBusyException($e);
+            }
+            $this->underLocks($locks, function () use ($staged, $target, $deferredPath, $mode): void {
+                if ($this->checkedTarget($deferredPath, $mode) !== $target) {
+                    throw new UnsafeEntryException('Destination path changed during preparation.');
+                }
+                $staged->publish();
+            });
         } catch (\Throwable $e) {
             $failure = $e;
             throw $e;
         } finally {
-            $cleanup = null;
-            foreach ([
-                static fn(): bool => !is_resource($handle) || @fclose($handle),
-                static fn(): bool => !$created || $committed || @unlink($temporary),
-            ] as $remove) {
-                try {
-                    if (!$remove()) throw new WriteException('Cannot clean staged file.');
-                } catch (\Throwable $error) { $cleanup ??= $error; }
-            }
-            if ($cleanup !== null) throw new MutationCleanupException($committed, $failure, $cleanup);
-            LocalStaging::finish($directory, $committed, $failure);
+            $staged->finish($failure);
         }
-        if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($target), true);
     }
 
     public function append(WritableLocalFile $file, string $content, AppendMode $mode): void

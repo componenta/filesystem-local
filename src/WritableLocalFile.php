@@ -20,10 +20,19 @@ final class WritableLocalFile extends LocalFile implements ConditionalWritableFi
 
     public function write(string $content): void { $this->writeWithMode($content, WriteMode::Upsert); }
     public function writeWithMode(string $content, WriteMode $mode): void { $this->mutation->write($this->path, [$content], $mode); }
-    public function writeStream(StreamInterface $stream, ?int $maxBytes = null): void
-    {
+    /** Prepared mode delays destination admission until the complete input has been staged. */
+    public function writeStream(
+        StreamInterface $stream,
+        ?int $maxBytes = null,
+        StreamWriteMode $streamMode = StreamWriteMode::Locked,
+        WriteMode $writeMode = WriteMode::Upsert,
+    ): void {
         $chunks = StreamReader::readChunks($stream, maxBytes: $maxBytes, mode: StreamReadMode::Consume);
-        $this->mutation->write($this->path, $chunks, WriteMode::Upsert);
+        if ($streamMode === StreamWriteMode::Prepared) {
+            $this->mutation->writePrepared($this->path, $chunks, $writeMode);
+        } else {
+            $this->mutation->write($this->path, $chunks, $writeMode);
+        }
     }
     /** In-place append is adapter-specific and can expose partial writes on failure. */
     public function append(string $content, AppendMode $mode = AppendMode::Atomic): void { $this->mutation->append($this, $content, $mode); }

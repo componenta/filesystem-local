@@ -109,3 +109,19 @@ $storage = new WritableLocalFilesystem(
 ```
 
 `PerDirectory` remains the default. The opt-in `Striped` mode uses a fixed private pool of 256 stable lock files plus a protocol marker. It permits independent file mutations in one directory and safely coordinates with per-directory writers. Colliding paths serialize. Root-level and directory mutations still require exclusive root admission. Do not remove the reserved lock pool while writers can access the storage. The first striped constructor provisions it under the root lock; subsequent constructors reuse it. See [the locking protocol and deployment constraints](docs/mutations.md#striped-file-mutation-locks).
+
+## Prepared streaming writes
+
+```php
+use Componenta\Filesystem\Local\StreamWriteMode;
+use Componenta\Filesystem\WriteMode;
+
+$file->writeStream(
+    $input,
+    maxBytes: 64 * 1024 * 1024,
+    streamMode: StreamWriteMode::Prepared,
+    writeMode: WriteMode::Create,
+);
+```
+
+The default `Locked` mode acquires destination locks before consuming input. Optional `Prepared` mode stages input under the shared topology barrier and acquires destination locks only to check the condition and publish the completed file. It works with both file lock strategies, uses one content copy and retains the same recovery protocol. Conditions are evaluated against the current destination at admission. A late `PreparedWriteBusyException` or conditional failure may leave input consumed but no publication from this write. Root-level destinations fall back to `Locked`; topology changes and recovery remain excluded during preparation. See [the prepared-write contract](docs/mutations.md#prepared-stream-writes).
