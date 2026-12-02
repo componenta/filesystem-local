@@ -14,4 +14,8 @@ return [
     ['recovery-marker-validation','src/LocalStagingRecovery.php',"|| @file_get_contents(\$marker, false, null, 0, strlen(\$signature) + 1) !== \$signature","/* ignore marker contents */",'tests/recovery.php'],
     ['timestamp-readback','src/LocalTimestampMutation.php',"if (\$after['mtime'] !== \$mtime || \$after['atime'] !== \$atime)","if (false)",'tests/timestamps.php'],
     ['read-cleanup-native-false','src/LocalNamespace.php',"if (!@fclose(\$handle)) throw new ReadException('Cannot close native read descriptor.');","@fclose(\$handle);",'tests/read-cleanup.php'],
+    ['staging-marker-short-write','src/LocalStaging.php','@fwrite($handle, $bytes) !== strlen($bytes)','@fwrite($handle, $bytes) === false','tests/staging-failures.php'],
+    ['staging-marker-flush','src/LocalStaging.php',' || !@fflush($handle)',' /* skip marker flush */','tests/staging-failures.php'],
+    ['staging-cleanup-primary','src/LocalStaging.php','throw new MutationCleanupException(false, $failure, $cleanup);','throw $cleanup;','tests/staging-failures.php'],
+    ['staging-finish-committed','src/LocalStaging.php','new MutationCleanupException($published, $failure, $cleanup)','new MutationCleanupException(false, $failure, $cleanup)','tests/staging-failures.php'],
 ];
