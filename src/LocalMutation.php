@@ -121,7 +121,7 @@ final readonly class LocalMutation
                     // A failed constructor cannot have published the file.
                     // Otherwise retain the actual staging state, rather than
                     // trying to infer it from the exception's concrete class.
-                    throw new PartialFileCreationException($completed, $path, $staged?->isPublished ?? false, $failure);
+                    throw new PartialFileCreationException($completed, $path, ($staged !== null && $staged->isPublished), $failure);
                 }
                 ++$completed;
             }

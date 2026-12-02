@@ -43,6 +43,6 @@ return [
     ['directory-name-buffer-release','src/LocalNamespace.php','$this->bufferedDirectoryNames -= $reserved;','/* leaked reservation */','tests/deep-listing.php'],
     ['recovery-absence-verification','src/LocalStagingRecovery.php','if ($this->namespace->containsNativeName($directory, $name)) {','if (false) {','tests/enumeration.php'],
     ['lock-pool-absence-verification','src/LocalFileLocks.php','if ($namespace->containsNativeName($root, $name)) {','if (false) {','tests/native-admission.php'],
-    ['batch-publication-state','src/LocalMutation.php','$staged?->isPublished ?? false','null','tests/batch-create.php'],
+    ['batch-publication-state','src/LocalMutation.php','($staged !== null && $staged->isPublished)','null','tests/batch-create.php'],
     ['batch-cleanup-no-publication','src/LocalMutation.php','$failure->completedFiles === 0 && $failure->failedFilePublished === false ? false : null','null','tests/batch-create.php'],
 ];
