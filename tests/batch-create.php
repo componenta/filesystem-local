@@ -71,6 +71,9 @@ namespace {
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new',null]])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([null])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles(['new'])],
+                        // Both numeric keys and string values exist, but the
+                        // reversed insertion order is not a two-element list.
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([[1=>'x',0=>'new']])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['name'=>'new','content'=>'x']])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new']])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new','x','extra']])],
