@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\StoragePath;
+use Componenta\Filesystem\{FileMetadata, StoragePath};
 use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, UnsafeEntryException};
 
@@ -370,7 +370,16 @@ final class LocalNamespace
         if ($cleanup !== null) throw new MutationCleanupException($committed, $failure, $cleanup);
     }
 
-    public function fileSize(StoragePath $path): int { return $this->requireEntry($path, false)[1]['size']; }
+    public function fileMetadata(StoragePath $path): FileMetadata
+    {
+        [, $stat] = $this->requireEntry($path, false);
+        // Linux ctime is inode status change time, not creation time.
+        return new FileMetadata(
+            $stat['size'],
+            modifiedAt: new \DateTimeImmutable('@' . $stat['mtime']),
+            accessedAt: new \DateTimeImmutable('@' . $stat['atime']),
+        );
+    }
 
     /** @return resource Fresh binary read-only handle; caller owns it. */
     public function open(StoragePath $path)

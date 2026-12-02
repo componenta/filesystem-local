@@ -18,7 +18,7 @@ foreach ($storage->root->getIterator()->withMode(DirectoryTraversalMode::Recursi
 }
 ```
 
-Construction resolves an existing trusted absolute root to its canonical path, rejects the system root, and records the directory's device/inode identity. File and directory handles are immutable address references. They do not perform I/O at construction. Storage identity cannot be cloned or serialized; serializing an associated handle fails too. `readStream()` opens a fresh read-only file resource and transfers ownership to a trusted PSR-17 factory; its caller must close the returned stream. Other operations close the owned stream in `finally`. A suspended iterator can retain the open stream until exhausted or released. StreamReader provides the binary-safe reading algorithms; opening is performed on a verified resource rather than delegating to a second path-based open. File metadata currently contains exact byte size only.
+Construction resolves an existing trusted absolute root to its canonical path, rejects the system root, and records the directory's device/inode identity. File and directory handles are immutable address references. They do not perform I/O at construction. Storage identity cannot be cloned or serialized; serializing an associated handle fails too. `readStream()` opens a fresh read-only file resource and transfers ownership to a trusted PSR-17 factory; its caller must close the returned stream. Other operations close the owned stream in `finally`. A suspended iterator can retain the open stream until exhausted or released. StreamReader provides the binary-safe reading algorithms; opening is performed on a verified resource rather than delegating to a second path-based open. File metadata contains the observed byte size, last modification and last access timestamps (UTC, native second resolution); Linux ctime is not creation time, so createdAt remains null.
 
 ## Security boundary
 
@@ -32,7 +32,7 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
 
-- `componenta/filesystem`: `2a8b8db8bb16325f9398052cc49d9b6479022161`
+- `componenta/filesystem`: `3f8a90bb06d97fa15158f31df285050fefb3b5d8`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
 - `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 
@@ -142,3 +142,9 @@ $storage = new WritableLocalFilesystem(
 This mode protects each requested logical path exclusively and its proper ancestors with shared locks, using a distinct fixed pool of 256 stable stripes. Independent subtrees and direct root files may be mutated concurrently; conflicts and hash collisions serialize. Directory copy/move protect both source and destination; recursive mkdir conservatively protects its entire top-level branch. The root barrier still excludes maintenance recovery while any write is active. Prepared writes use the root staging area and evaluate the destination's current parent/path at publication; they require write access to the root. When used with Synced publication, both affected parent directories are synchronized if different.
 
 **Protocol isolation is mandatory.** Hierarchical coordination is not compatible with legacy writers, including older package revisions. First provisioning refuses a nonempty root (including a preexisting legacy pool). Migrate data offline into a fresh root after stopping every old writer. All future writers must use the hierarchical mode and this protocol revision; do not remove or replace its pool while any writer can access it. The current revision rejects incompatible legacy constructors and checks for visible hierarchical infrastructure at mutation admission, but older versions cannot enforce that check, and live protocol switching is unsupported. Read-only storage does not participate in this protocol. See [hierarchical coordination](docs/mutations.md#hierarchical-mutation-coordination) for exact semantics and constraints.
+
+## Cross-storage file transfers
+
+`WritableLocalFile` implements the core `ConditionalStreamWritableFileInterface`; `writeStreamWithMode` uses the ordinary locked write protocol. Use `FileTransfer::copy($source, $destination)` to transfer contents without overwrite between Local, Memory, and other capable adapters. An explicit `Replace` or `Upsert` can be requested for copy. `FileTransfer::move` copies with Create and deletes only after copy and source-stream cleanup succeed. This is not a transaction; callers must provide exclusive control of both endpoints and choose sufficient destination durability. Use same-storage `moveTo` for native rename semantics. Cross-storage transfer does not preserve metadata.
+
+The cross-adapter test requires the pinned Memory development fixture (`1cd62493929369fb5eeb984638224e72f37010b7`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.

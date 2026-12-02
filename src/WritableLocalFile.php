@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\{AppendableFileInterface, ConditionalWritableFileInterface, CopyableFileInterface, DeletableFileInterface, MovableFileInterface, StoragePath, WriteMode};
+use Componenta\Filesystem\{AppendableFileInterface, ConditionalStreamWritableFileInterface, ConditionalWritableFileInterface, CopyableFileInterface, DeletableFileInterface, MovableFileInterface, StoragePath, WriteMode};
 use Componenta\Stdlib\{StreamReader, StreamReadMode};
 use Psr\Http\Message\{StreamFactoryInterface, StreamInterface};
 
-final class WritableLocalFile extends LocalFile implements ConditionalWritableFileInterface, AppendableFileInterface, CopyableFileInterface, MovableFileInterface, DeletableFileInterface
+final class WritableLocalFile extends LocalFile implements ConditionalWritableFileInterface, ConditionalStreamWritableFileInterface, AppendableFileInterface, CopyableFileInterface, MovableFileInterface, DeletableFileInterface
 {
     public WritableLocalDirectory $parent { get => $this->writable->directory($this->path->parent ?? throw new \LogicException('Unexpected root file.')); }
 
@@ -33,6 +33,10 @@ final class WritableLocalFile extends LocalFile implements ConditionalWritableFi
         } else {
             $this->mutation->write($this->path, $chunks, $writeMode);
         }
+    }
+    public function writeStreamWithMode(StreamInterface $stream, WriteMode $mode, ?int $maxBytes = null): void
+    {
+        $this->writeStream($stream, $maxBytes, writeMode: $mode);
     }
     /** In-place append is adapter-specific and can expose partial writes on failure. */
     public function append(string $content, AppendMode $mode = AppendMode::Atomic): void { $this->mutation->append($this, $content, $mode); }

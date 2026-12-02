@@ -25,7 +25,7 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
 
     public function exists(): bool { return $this->namespace->exists($this->path, false); }
     public function getIterator(): FileIterator { return new FileIterator($this); }
-    public function metadata(): FileMetadata { return new FileMetadata($this->namespace->fileSize($this->path)); }
+    public function metadata(): FileMetadata { return $this->namespace->fileMetadata($this->path); }
 
     public function readStream(): StreamInterface
     {

@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: componenta/filesystem
-          ref: 2a8b8db8bb16325f9398052cc49d9b6479022161
+          ref: 3f8a90bb06d97fa15158f31df285050fefb3b5d8
           path: .ci/filesystem
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -31,6 +31,12 @@ jobs:
           ref: 1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e
           path: .ci/resource-stream-writer
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: componenta/filesystem-memory
+          ref: 1cd62493929369fb5eeb984638224e72f37010b7
+          path: .ci/filesystem-memory
+          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
@@ -42,6 +48,8 @@ jobs:
           composer config repositories.core '{"type":"path","url":".ci/filesystem","options":{"symlink":false,"versions":{"componenta/filesystem":"1.0.x-dev"}}}'
           composer config repositories.reader '{"type":"path","url":".ci/stream-reader","options":{"symlink":false,"versions":{"componenta/stream-reader":"1.0.x-dev"}}}'
           composer config repositories.writer '{"type":"path","url":".ci/resource-stream-writer","options":{"symlink":false,"versions":{"componenta/resource-stream-writer":"1.0.x-dev"}}}'
+          composer config repositories.memory '{"type":"path","url":".ci/filesystem-memory","options":{"symlink":false,"versions":{"componenta/filesystem-memory":"1.0.x-dev"}}}'
+          composer require --dev --no-update --no-plugins --no-scripts 'componenta/filesystem-memory:1.0.x-dev'
           composer require --no-update --no-plugins --no-scripts 'componenta/filesystem:1.0.x-dev' 'componenta/stream-reader:1.0.x-dev' 'componenta/resource-stream-writer:1.0.x-dev'
       - run: composer update --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts
       - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
