@@ -26,4 +26,5 @@ return [
     ['native-copy-reported-count','src/LocalTreeMutation.php',"\$copied === false || \$copied !== \$stat['size']","\$copied === false && \$copied !== \$stat['size']",'tests/staging-boundaries.php'],
     ['native-copy-eof','src/LocalTreeMutation.php',"@fread(\$input, 1) !== '' || !feof(\$input)","@fread(\$input, 1) !== '' && !feof(\$input)",'tests/staging-boundaries.php'],
     ['tree-root-destination','src/LocalTreeMutation.php','$source->isRoot || $destination->isRoot','$source->isRoot && $destination->isRoot','tests/staging-boundaries.php'],
+    ['pool-transient-stat-retry','src/LocalFileLocks.php',"                \$stat = @lstat(\$directory);\n                if (\$stat === false) throw new UnsafeEntryException('Cannot inspect the file lock pool.');","                throw new UnsafeEntryException('Cannot inspect the file lock pool.');",'tests/native-admission.php'],
 ];

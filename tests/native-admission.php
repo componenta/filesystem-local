@@ -207,6 +207,30 @@ namespace {
             rejects(UnsafeEntryException::class,static fn()=>LocalFileLocks::inspect($ns,$root,$device+1));
             statFault('lstat',$poolPath,changedField('mode',0040755),$inspect,UnsafeEntryException::class);
             statFault('lstat',$poolPath,static fn(array $s):bool=>false,$inspect,UnsafeEntryException::class);
+
+            // Model a complete pool appearing between a negative lstat and
+            // enumeration. A transient miss must be rechecked, not confused
+            // with a persistently unreadable or malformed pool.
+            $admissionFault=['kind'=>'lstat','path'=>$poolPath,'change'=>static fn(array $s):bool=>false,'nth'=>1,'calls'=>0,'applied'=>0];
+            try {
+                same($poolPath,$inspect()[0]);
+                same(1,$admissionFault['applied']);
+                same(2,$admissionFault['calls']);
+            } finally { $admissionFault=null; }
+            // A retry is not permission to skip validation of the new observation.
+            $admissionFault=[
+                'kind'=>'lstat','path'=>$poolPath,'nth'=>null,'calls'=>0,'applied'=>0,
+                'change'=>static function(array $s): array|false {
+                    if($GLOBALS['admissionFault']['calls']===1)return false;
+                    $s['mode']=0040755;
+                    return $s;
+                },
+            ];
+            try {
+                rejects(UnsafeEntryException::class,$inspect);
+                same(2,$admissionFault['calls']);
+            } finally { $admissionFault=null; }
+
             $slot=LocalFileLocks::stripe(new StoragePath('d/f'));
             $slotPath=$poolPath.'/'.$slot;
             $entry=static fn()=>LocalFileLocks::entry($pool,$slot);
