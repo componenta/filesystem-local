@@ -42,7 +42,8 @@
             "@php tests/metadata-transfer.php",
             "@php tests/tree-transfer.php",
             "@php tests/temporary.php",
-            "@php tests/timestamps.php"
+            "@php tests/timestamps.php",
+            "@php tests/read-cleanup.php"
         ],
         "analyse": "@php vendor/bin/phpstan analyse src --level=max --no-progress"
     },
