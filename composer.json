@@ -49,7 +49,8 @@
             "@php tests/temporary.php",
             "@php tests/timestamps.php",
             "@php tests/read-cleanup.php",
-            "@php tests/staging-failures.php"
+            "@php tests/staging-failures.php",
+            "@php tests/differential.php"
         ],
         "analyse": "@php vendor/bin/phpstan analyse src --level=max --no-progress",
         "coverage": "@php .ci/filesystem/tests/Tools/coverage.php .",
