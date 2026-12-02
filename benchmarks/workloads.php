@@ -114,6 +114,62 @@ foreach(AppendMode::cases()as $mode){
         return $time;
     }];
 }
+// Distinct names expose the negative-lookup scaling hidden by repeated upserts.
+foreach ([500,2000] as $entryCount) {
+    foreach (['Individual','Batch'] as $strategy) {
+        $cases['create.local.'.$strategy.'.'.$entryCount]=[
+            'operations'=>$entryCount,
+            'run'=>static function(string $root)use($factory,$entryCount,$strategy):float{
+                $fs=new WritableLocalFilesystem($root,$factory);
+                $dir=$fs->directory('work');$dir->create();
+                $files=[];
+                for($i=0;$i<$entryCount;++$i)$files[]=['f-'.$i,pack('N',$i)];
+                $time=elapsed(static function()use($dir,$files,$strategy,$entryCount):void{
+                    if($strategy==='Batch') {
+                        $dir->createFiles($files,maxEntries:$entryCount,maxBytes:4*$entryCount);
+                    } else {
+                        foreach($files as [$name,$bytes])$dir->file($name)->writeWithMode($bytes,\Componenta\Filesystem\WriteMode::Create);
+                    }
+                });
+                foreach($files as [$name,$bytes])if($dir->file($name)->read()!==$bytes)throw new RuntimeException('Invalid mass creation content.');
+                if(count(paths($dir))!==$entryCount||iterator_to_array($fs->stagingNames('work'),false)!==[])throw new RuntimeException('Invalid mass creation namespace.');
+                return $time;
+            },
+        ];
+    }
+}
+foreach (['Wide','Deep'] as $shape) {
+    $entryCount=$shape==='Wide'?2000:80;
+    $cases['traverse.local.'.$shape]=[
+        'operations'=>$entryCount,
+        'run'=>static function(string $root)use($factory,$entryCount,$shape):float{
+            $fs=new WritableLocalFilesystem($root,$factory);
+            $path=$root;
+            for($i=0;$i<$entryCount;++$i) {
+                if($shape==='Wide')file_put_contents($root.'/f-'.$i,'x');
+                else { $path.='/d';mkdir($path,0700); }
+            }
+            $count=0;
+            $time=elapsed(static function()use($fs,&$count):void{
+                foreach($fs->root->getIterator()->withMode(\Componenta\Filesystem\DirectoryTraversalMode::Recursive) as $entry)++$count;
+            });
+            if($count!==$entryCount)throw new RuntimeException('Invalid traversal count.');
+            return $time;
+        },
+    ];
+}
+$cases['read.local.Range64']=['operations'=>1000,'run'=>static function(string $root)use($factory):float{
+    $fs=new WritableLocalFilesystem($root,$factory);
+    $bytes=str_repeat('0123456789abcdef',262144);
+    $file=$fs->file('data');$file->write($bytes);
+    $result='';
+    $time=elapsed(static function()use($file,&$result,$bytes):void{
+        for($i=0;$i<1000;++$i)$result.=$file->readRange(($i*7919)%(strlen($bytes)-64),64);
+    });
+    $expected='';for($i=0;$i<1000;++$i)$expected.=substr($bytes,($i*7919)%(strlen($bytes)-64),64);
+    if($result!==$expected)throw new RuntimeException('Invalid range read content.');
+    return $time;
+}];
 $paths=workerPaths($workers);
 foreach([
     [FileMutationLockMode::PerDirectory,StreamWriteMode::Locked],

@@ -27,4 +27,12 @@ return [
     ['native-copy-eof','src/LocalTreeMutation.php',"@fread(\$input, 1) !== '' || !feof(\$input)","@fread(\$input, 1) !== '' && !feof(\$input)",'tests/staging-boundaries.php'],
     ['tree-root-destination','src/LocalTreeMutation.php','$source->isRoot || $destination->isRoot','$source->isRoot && $destination->isRoot','tests/staging-boundaries.php'],
     ['pool-transient-stat-retry','src/LocalFileLocks.php',"                \$stat = @lstat(\$directory);\n                if (\$stat === false) throw new UnsafeEntryException('Cannot inspect the file lock pool.');","                throw new UnsafeEntryException('Cannot inspect the file lock pool.');",'tests/native-admission.php'],
+    ['directory-descriptor-budget','src/LocalNamespace.php','MAX_OPEN_CHILD_LISTINGS = 16','MAX_OPEN_CHILD_LISTINGS = 1024','tests/deep-listing.php'],
+    ['negative-existing-name','src/LocalNamespace.php','if ($name === $expected) return true;','if (false) return true;','tests/native-admission.php'],
+    ['read-owned-resource-fallback','src/LocalFile.php','if (is_resource($resource)) {','if (false) {','tests/read-cleanup.php'],
+    ['batch-target-collision','src/LocalMutation.php','if ($occupied === null) continue;','continue;','tests/batch-create.php'],
+    ['batch-entry-limit','src/LocalMutation.php','count($plan) >= $maxEntries','count($plan) > $maxEntries','tests/batch-create.php'],
+    ['batch-duplicate-name','src/LocalMutation.php','if (isset($requested[$key]))','if (false)','tests/batch-create.php'],
+    ['batch-byte-budget','src/LocalMutation.php','$size > $remaining','$size > $remaining + 1','tests/batch-create.php'],
+    ['batch-progress-count','src/LocalMutation.php','++$completed;','/* progress not counted */','tests/batch-create.php'],
 ];
