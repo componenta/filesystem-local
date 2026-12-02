@@ -5,24 +5,33 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\StoragePath;
-use Componenta\Filesystem\Exception\{EntryAlreadyExistsException, InvalidOperationException, InvalidPathException, ReadException, WriteException};
+use Componenta\Filesystem\Exception\{EntryAlreadyExistsException, InvalidOperationException, InvalidPathException, ReadException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationCleanupException, PartialDirectoryDeletionException, UnsafeEntryException};
 
 /** @internal Runs entirely under LocalMutation's exclusive topology barrier. */
 final readonly class LocalTreeMutation
 {
-    public function __construct(private LocalNamespace $namespace, private FilePublicationMode $publicationMode) {}
+    public function __construct(
+        private LocalNamespace $namespace,
+        private FilePublicationMode $publicationMode,
+        private ?int $maxTreeEntries = null,
+        private TreeDeletionSyncMode $treeDeletionSyncMode = TreeDeletionSyncMode::PerEntry,
+    ) {}
 
-    /** @return list<array{StoragePath, string, bool}> Parent-before-child plan. */
+    /** @return array{string, list<array{StoragePath, bool}>} Source native root and parent-before-child plan. */
     private function plan(StoragePath $source): array
     {
-        [$native, $stat] = $this->namespace->requireEntry($source, true);
-        $plan = [[$source, $native, true]];
+        [$root, $stat] = $this->namespace->requireEntry($source, true);
+        $prefixLength = strlen($source->value);
+        $plan = [[$source, true]];
         $seen = [$stat['ino'] => true];
         for ($i = 0; $i < count($plan); ++$i) {
-            [$path, $native, $directory] = $plan[$i];
+            [$path, $directory] = $plan[$i];
             if (!$directory) continue;
-            foreach ($this->namespace->names($native) as $name) {
+            foreach ($this->namespace->names($root . substr($path->value, $prefixLength)) as $name) {
+                if ($this->maxTreeEntries !== null && count($plan) >= $this->maxTreeEntries) {
+                    throw new TraversalLimitExceededException('Directory mutation entry budget exceeded.');
+                }
                 // Unlike ordinary listing, never hide staging remnants in a tree mutation.
                 if (str_starts_with($name, LocalNamespace::STAGING_PREFIX)) {
                     throw new UnsafeEntryException('Tree contains reserved staging entries.');
@@ -30,19 +39,19 @@ final readonly class LocalTreeMutation
                 $child = $path->join($name);
                 $entry = $this->namespace->lookup($child);
                 if ($entry === null) throw new ReadException('Tree entry disappeared during preflight.');
-                [$childNative, $childStat] = $entry;
+                [, $childStat] = $entry;
                 $isDirectory = ($childStat['mode'] & 0170000) === 0040000;
                 if ($isDirectory) {
                     if (isset($seen[$childStat['ino']])) throw new UnsafeEntryException('Tree contains an aliased directory.');
                     $seen[$childStat['ino']] = true;
                 }
-                $plan[] = [$child, $childNative, $isDirectory];
+                $plan[] = [$child, $isDirectory];
             }
         }
-        return $plan;
+        return [$root, $plan];
     }
 
-    /** @return array{string, list<array{StoragePath, string, bool}>} */
+    /** @return array{string, string, list<array{StoragePath, bool}>} */
     private function transferPlan(StoragePath $source, StoragePath $destination): array
     {
         if ($source->isRoot || $destination->isRoot || $source->equals($destination) || $source->isAncestorOf($destination)) {
@@ -51,47 +60,49 @@ final readonly class LocalTreeMutation
         $this->namespace->requireEntry($source, true);
         [$target, $existing] = $this->namespace->target($destination);
         if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
-        $plan = $this->plan($source);
+        [$root, $plan] = $this->plan($source);
         foreach ($plan as [$path]) {
             $suffix = substr($path->value, strlen($source->value));
             $this->namespace->nativePath(new StoragePath($destination->value . $suffix));
         }
-        return [$target, $plan];
+        return [$target, $root, $plan];
     }
 
     public function copy(StoragePath $source, StoragePath $destination): void
     {
-        [$target, $plan] = $this->transferPlan($source, $destination);
+        [$target, , $plan] = $this->transferPlan($source, $destination);
         $container = LocalStaging::pathFor($target);
         $stage = $container . '/' . LocalStaging::PAYLOAD;
         // Preflight the actual staging paths as well as the final logical paths.
-        $targets = [];
+        $prefixLength = strlen($source->value);
+        $stageLength = strlen($stage);
         foreach ($plan as [$path]) {
-            $native = $stage . substr($path->value, strlen($source->value));
-            if (strlen($native) > 4095) throw new InvalidPathException('Staging path exceeds Linux pathname limit.');
-            $targets[] = $native;
+            if ($stageLength + strlen($path->value) - $prefixLength > 4095) {
+                throw new InvalidPathException('Staging path exceeds Linux pathname limit.');
+            }
         }
         LocalStaging::create($container);
-        $created = [];
+        // Created entries are always a prefix of the validated plan.
+        $created = 0;
         $published = false;
         $failure = null;
         try {
-            foreach ($plan as $i => [$path, , $directory]) {
-                $native = $targets[$i];
+            foreach ($plan as [$path, $directory]) {
+                $native = $stage . substr($path->value, $prefixLength);
                 if ($directory) {
                     if (!@mkdir($native, 0700)) throw new WriteException('Cannot create staged directory.');
-                    $created[] = [$native, true];
+                    ++$created;
                     if (!@chmod($native, 0700)) throw new WriteException('Cannot set staged directory permissions.');
                 } else {
                     $output = @fopen($native, 'x+b');
                     if ($output === false) throw new WriteException('Cannot create staged file.');
-                    $created[] = [$native, false];
+                    ++$created;
                     $this->copyFile($path, $native, $output);
                 }
             }
             if ($this->publicationMode === FilePublicationMode::Synced) {
-                for ($i = count($created) - 1; $i >= 0; --$i) {
-                    if ($created[$i][1]) LocalSync::directory($created[$i][0], false);
+                for ($i = $created - 1; $i >= 0; --$i) {
+                    if ($plan[$i][1]) LocalSync::directory($stage . substr($plan[$i][0]->value, $prefixLength), false);
                 }
             }
             if (!@rename($stage, $target)) throw new WriteException('Cannot publish staged directory tree.');
@@ -101,7 +112,7 @@ final readonly class LocalTreeMutation
             $failure = $e;
             throw $e;
         } finally {
-            if (!$published) self::cleanup($created, $failure);
+            if (!$published) self::cleanup($plan, $created, $stage, $prefixLength, $failure);
             LocalStaging::finish($container, $published, $failure);
         }
         if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($target), true);
@@ -139,12 +150,13 @@ final readonly class LocalTreeMutation
         }
     }
 
-    /** @param list<array{string, bool}> $created */
-    private static function cleanup(array $created, ?\Throwable $failure): void
+    /** @param list<array{StoragePath, bool}> $plan */
+    private static function cleanup(array $plan, int $created, string $stage, int $prefixLength, ?\Throwable $failure): void
     {
         $cleanup = null;
-        for ($i = count($created) - 1; $i >= 0; --$i) {
-            [$native, $directory] = $created[$i];
+        for ($i = $created - 1; $i >= 0; --$i) {
+            [$path, $directory] = $plan[$i];
+            $native = $stage . substr($path->value, $prefixLength);
             try {
                 if (!($directory ? @rmdir($native) : @unlink($native))) throw new WriteException('Cannot remove staged tree entry.');
             } catch (\Throwable $e) {
@@ -156,8 +168,8 @@ final readonly class LocalTreeMutation
 
     public function move(StoragePath $source, StoragePath $destination): void
     {
-        [$target, $plan] = $this->transferPlan($source, $destination);
-        if (!@rename($plan[0][1], $target)) throw new WriteException('Cannot move local directory.');
+        [$target, $root] = $this->transferPlan($source, $destination);
+        if (!@rename($root, $target)) throw new WriteException('Cannot move local directory.');
         if ($this->publicationMode === FilePublicationMode::Synced) {
             LocalSync::afterMove($this->namespace, $source, $destination, true);
         }
@@ -167,21 +179,41 @@ final readonly class LocalTreeMutation
     {
         if ($source->isRoot) throw new InvalidOperationException('Cannot delete storage root.');
         if ($this->namespace->lookup($source) === null) return;
-        $plan = $this->plan($source);
+        [$root, $plan] = $this->plan($source);
+        $prefixLength = strlen($source->value);
+        $synced = $this->publicationMode === FilePublicationMode::Synced;
         $removed = 0;
+        $pendingParent = null;
+        // Reverse breadth-first plan: siblings are contiguous and every child
+        // is removed before its parent. Only one parent can be dirty at a time.
         for ($i = count($plan) - 1; $i >= 0; --$i) {
-            [$path, $native, $directory] = $plan[$i];
+            [$path, $directory] = $plan[$i];
+            $native = $root . substr($path->value, $prefixLength);
+            $parent = $synced ? ($path->parent ?? throw new \LogicException('Cannot delete the storage root.')) : null;
+            if ($pendingParent !== null && $parent !== null && !$pendingParent->equals($parent)) {
+                LocalSync::namespaceDirectory($this->namespace, $pendingParent, $removed, false);
+                $pendingParent = null;
+            }
             try {
                 if (!($directory ? @rmdir($native) : @unlink($native))) throw new WriteException('Cannot remove tree entry.');
                 ++$removed;
             } catch (\Throwable $failure) {
-                if ($removed === 0) throw $failure;
-                throw new PartialDirectoryDeletionException($removed, $path, $failure);
+                $error = $removed === 0 ? $failure : new PartialDirectoryDeletionException($removed, $path, $failure);
+                if ($pendingParent !== null) {
+                    LocalSync::namespaceDirectory($this->namespace, $pendingParent, $removed, false, $error);
+                }
+                throw $error;
             }
-            if ($this->publicationMode === FilePublicationMode::Synced) {
-                $parent = $path->parent ?? throw new \LogicException('Cannot delete the storage root.');
-                LocalSync::namespaceDirectory($this->namespace, $parent, $removed, $i === 0);
+            if ($parent !== null) {
+                if ($this->treeDeletionSyncMode === TreeDeletionSyncMode::PerEntry) {
+                    LocalSync::namespaceDirectory($this->namespace, $parent, $removed, $i === 0);
+                } else {
+                    $pendingParent = $parent;
+                }
             }
+        }
+        if ($pendingParent !== null) {
+            LocalSync::namespaceDirectory($this->namespace, $pendingParent, $removed, true);
         }
     }
 }

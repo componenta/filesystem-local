@@ -17,15 +17,20 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         StreamFactoryInterface $streams,
         public readonly FilePublicationMode $publicationMode = FilePublicationMode::Atomic,
         public readonly int $lockWaitMilliseconds = 0,
+        public readonly ?int $maxTreeEntries = null,
+        public readonly TreeDeletionSyncMode $treeDeletionSyncMode = TreeDeletionSyncMode::PerEntry,
     ) {
         if ($lockWaitMilliseconds < 0 || $lockWaitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
+        }
+        if ($maxTreeEntries !== null && $maxTreeEntries < 1) {
+            throw new \InvalidArgumentException('Tree entry budget must be positive.');
         }
         if ($publicationMode === FilePublicationMode::Synced && !function_exists('fsync')) {
             throw new \InvalidArgumentException('Native fsync is unavailable.');
         }
         parent::__construct($root, $streams);
-        $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds);
+        $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds, $maxTreeEntries, $treeDeletionSyncMode);
     }
 
     /** @return iterable<string> Reserved names in one directory, including active and unverified entries. */

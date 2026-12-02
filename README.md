@@ -78,3 +78,19 @@ $file->append($content, AppendMode::InPlace); // Native append; no rewrite.
 In-place append preserves the existing inode and permissions, avoids staging and does not require reading old content. It can expose a partial append on failure. Do not retry an `InPlaceAppendException` or a post-write synchronization/cleanup failure blindly. See [append semantics](docs/mutations.md#append-modes).
 
 In `Synced` mode, `NamespaceSyncException` distinguishes an already completed namespace change from an interrupted multi-entry operation and reports the directory whose synchronization could not be confirmed, with the number of entries changed. See [namespace synchronization](docs/mutations.md#namespace-synchronization). This is not a guarantee of persistence through actual power loss.
+
+## Large directory operations
+
+```php
+use Componenta\Filesystem\Local\{FilePublicationMode, TreeDeletionSyncMode, WritableLocalFilesystem};
+
+$storage = new WritableLocalFilesystem(
+    $root,
+    $streamFactory,
+    publicationMode: FilePublicationMode::Synced,
+    maxTreeEntries: 100_000,
+    treeDeletionSyncMode: TreeDeletionSyncMode::PerParent,
+);
+```
+
+The optional tree-entry budget includes the source directory and descendants, and refuses oversized operations before mutation. The default is unlimited. `PerParent` is an opt-in synchronization policy for recursive deletion; it reduces sync calls but enlarges the crash window to a group of siblings. The default `PerEntry` policy remains unchanged. See [mutation semantics](docs/mutations.md). The tree-copy benchmark can be run with `php benchmarks/tree-copy.php 10000` after installing the development fixture.

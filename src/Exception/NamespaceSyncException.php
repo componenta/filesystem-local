@@ -15,6 +15,7 @@ final class NamespaceSyncException extends \RuntimeException implements Filesyst
         public readonly int $changedEntries,
         public readonly bool $completed,
         \Throwable $previous,
+        public readonly ?\Throwable $operationFailure = null,
     ) {
         parent::__construct(
             $completed

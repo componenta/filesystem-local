@@ -17,6 +17,8 @@ final readonly class LocalMutation
         private LocalNamespace $namespace,
         private FilePublicationMode $publicationMode,
         private int $lockWaitMilliseconds,
+        private ?int $maxTreeEntries,
+        private TreeDeletionSyncMode $treeDeletionSyncMode,
     ) {}
 
     /** @template T
@@ -189,17 +191,17 @@ final readonly class LocalMutation
 
     public function copyDirectory(StoragePath $source, StoragePath $destination): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode))->copy($source, $destination));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->copy($source, $destination));
     }
 
     public function moveDirectory(StoragePath $source, StoragePath $destination): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode))->move($source, $destination));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->move($source, $destination));
     }
 
     public function deleteRecursively(StoragePath $path): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode))->delete($path));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->delete($path));
     }
 
     public function createDirectory(StoragePath $path, bool $recursive): void

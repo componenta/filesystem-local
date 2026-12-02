@@ -47,12 +47,13 @@ final class LocalSync
         StoragePath $directory,
         int $changedEntries,
         bool $completed,
+        ?\Throwable $operationFailure = null,
     ): void {
         try {
             [$native] = $namespace->requireEntry($directory, true);
             self::directory($native, true);
         } catch (\Throwable $failure) {
-            throw new NamespaceSyncException($directory, $changedEntries, $completed, $failure);
+            throw new NamespaceSyncException($directory, $changedEntries, $completed, $failure, $operationFailure);
         }
     }
 
