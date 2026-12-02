@@ -22,7 +22,7 @@ namespace Componenta\Filesystem\Local {
 namespace {
     use Componenta\Filesystem\Exception\{EntryAlreadyExistsException,EntryNotFoundException,InvalidPathException,SizeLimitExceededException,TraversalLimitExceededException};
     use Componenta\Filesystem\Local\{FileMutationLockMode,FilePublicationMode,WritableLocalFilesystem};
-    use Componenta\Filesystem\Local\Exception\{PartialFileCreationException,UnsafeEntryException};
+    use Componenta\Filesystem\Local\Exception\{MutationBusyException,PartialFileCreationException,UnsafeEntryException};
 
     require __DIR__.'/bootstrap.php';
     $root=sys_get_temp_dir().'/componenta-batch-create-'.bin2hex(random_bytes(12));
@@ -44,10 +44,39 @@ namespace {
                     foreach($files as [$name,$bytes])same($bytes,$dir->file($name)->read());
                     same('old',$dir->file('existing')->read());
                     $before=paths($dir);
+                    // Invalid budgets are rejected before even starting the input iterable.
+                    foreach ([[0,null],[-1,null],[1,-1]] as [$entries,$bytes]) {
+                        $consumed=false;
+                        $unstarted=(static function()use(&$consumed):Generator{
+                            $consumed=true;yield ['never','x'];
+                        })();
+                        fails(InvalidArgumentException::class,static fn()=>$dir->createFiles($unstarted,maxEntries:$entries,maxBytes:$bytes));
+                        same(false,$consumed);
+                        same($before,paths($dir));
+                    }
+                    $batchParentScans=0;
+                    $dir->createFiles([],maxEntries:1,maxBytes:0);
+                    $fs->directory('absent')->createFiles([]);
+                    same(0,$batchParentScans);
+                    // Repeated iterator keys are irrelevant; basenames are the identity.
+                    $dir->createFiles((static function():Generator{
+                        yield 0=>['repeat-key-a','a'];yield 0=>['repeat-key-b','b'];
+                    })(),maxEntries:2,maxBytes:2);
+                    same('a',$dir->file('repeat-key-a')->read());same('b',$dir->file('repeat-key-b')->read());
+                    $dir->file('repeat-key-a')->delete();$dir->file('repeat-key-b')->delete();
+                    same($before,paths($dir));
                     foreach([
                         [EntryAlreadyExistsException::class,static fn()=>$dir->createFiles([['new','x'],['existing','y']])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new','x'],['new','y']])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new',null]])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([null])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles(['new'])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([['name'=>'new','content'=>'x']])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new']])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new','x','extra']])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([[1,'x']])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new',new stdClass()]])],
+                        [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new','x'],[0=>'other',2=>'y']])],
                         [InvalidPathException::class,static fn()=>$dir->createFiles([['new','x'],['../escape','y']])],
                         [InvalidPathException::class,static fn()=>$dir->createFiles([['.componenta-tmp-forbidden','x']])],
                         [TraversalLimitExceededException::class,static fn()=>$dir->createFiles([['new','x'],['new2','y']],maxEntries:1)],
@@ -61,6 +90,18 @@ namespace {
                         fails(UnsafeEntryException::class,static fn()=>$dir->createFiles([['new','x'],['unsafe','y']]));
                         same(false,$dir->file('new')->exists());
                     } finally { unlink($batchObservedParent.'/unsafe'); }
+                    // A directory at the requested basename is a collision;
+                    // a hard link is rejected even though no content is opened.
+                    $dir->directory('occupied')->create();
+                    fails(EntryAlreadyExistsException::class,static fn()=>$dir->createFiles([['new','x'],['occupied','y']]));
+                    same(false,$dir->file('new')->exists());
+                    $dir->directory('occupied')->delete();
+                    link($batchObservedParent.'/existing',$batchObservedParent.'/hard');
+                    try {
+                        fails(UnsafeEntryException::class,static fn()=>$dir->createFiles([['new','x'],['hard','y']]));
+                        same(false,$dir->file('new')->exists());
+                    } finally { unlink($batchObservedParent.'/hard'); }
+                    same('old',$dir->file('existing')->read());
                     // Input is completely consumed before admission, even on failure.
                     $broken=(static function():Generator {yield ['new','x'];throw new RuntimeException('input failed');})();
                     fails(RuntimeException::class,static fn()=>$dir->createFiles($broken));

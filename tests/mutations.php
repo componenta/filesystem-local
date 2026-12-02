@@ -35,4 +35,8 @@ return [
     ['batch-duplicate-name','src/LocalMutation.php','if (isset($requested[$key]))','if (false)','tests/batch-create.php'],
     ['batch-byte-budget','src/LocalMutation.php','$size > $remaining','$size > $remaining + 1','tests/batch-create.php'],
     ['batch-progress-count','src/LocalMutation.php','++$completed;','/* progress not counted */','tests/batch-create.php'],
+    ['batch-budget-validation','src/LocalMutation.php','$maxEntries < 1 || ($maxBytes !== null && $maxBytes < 0)','$maxEntries < 1 && ($maxBytes !== null && $maxBytes < 0)','tests/batch-create.php'],
+    ['batch-name-type','src/LocalMutation.php','!is_string($item[0]) || !is_string($item[1])','!is_string($item[0]) && !is_string($item[1])','tests/batch-create.php'],
+    ['batch-list-validation','src/LocalMutation.php','|| !array_is_list($item) ','/* skipped list guard */ ','tests/batch-create.php'],
+    ['batch-exclusive-admission','src/LocalMutation.php','}, ...$this->treePaths($directory));','}, $directory->join("not-the-parent"));','tests/batch-parallel.php'],
 ];
