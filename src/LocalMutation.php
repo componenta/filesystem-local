@@ -97,8 +97,8 @@ final readonly class LocalMutation
     private function checkedTarget(StoragePath $path, WriteMode $mode): string
     {
         [$target, $entry] = $this->namespace->target($path);
+        if ($entry !== null && $mode === WriteMode::Create) throw new EntryAlreadyExistsException('Destination already exists.');
         if ($entry !== null && ($entry['mode'] & 0170000) !== 0100000) throw new EntryTypeMismatchException('Cannot write a directory.');
-        if ($entry !== null && $mode === WriteMode::Create) throw new EntryAlreadyExistsException('File already exists.');
         if ($entry === null && $mode === WriteMode::Replace) throw new EntryNotFoundException('File does not exist.');
         return $target;
     }

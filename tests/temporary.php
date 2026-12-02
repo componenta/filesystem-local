@@ -26,6 +26,16 @@ namespace {
                 $root=$base.'/root'; mkdir($root,0700);
                 $storage=new WritableLocalFilesystem($root,$factory,fileMutationLockMode:$mode);
                 TemporaryResourceContract::verify($storage,same(...),fails(...));
+                $storage->directory('occupied-dir')->createExclusive();
+                foreach ([\Componenta\Filesystem\Local\StreamWriteMode::Locked,\Componenta\Filesystem\Local\StreamWriteMode::Prepared] as $streamMode) {
+                    $input=$factory->createStream('wrong');
+                    try {
+                        fails(\Componenta\Filesystem\Exception\EntryAlreadyExistsException::class,static fn()=>$storage->file('occupied-dir')->writeStream($input,streamMode:$streamMode,writeMode:\Componenta\Filesystem\WriteMode::Create));
+                        same(true,$input->isReadable());
+                        same(true,$storage->directory('occupied-dir')->exists());
+                    } finally {$input->close();}
+                }
+                $storage->directory('occupied-dir')->delete();
                 $readonly=new LocalFilesystem($root,$factory);
                 same(false,$readonly->root instanceof ExclusiveCreatableDirectoryInterface);
                 // Failed fsync after mkdir leaves a visible candidate; no automatic deletion.

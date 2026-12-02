@@ -179,3 +179,5 @@ The parent must already exist and be under exclusive application control. `creat
 ## Explicit timestamp updates
 
 Writable file and directory handles implement `TimestampWritableEntryInterface`. Use `setTimestamps($modifiedAt, $accessedAt)` to set both dates of an existing entry at native whole-second precision, including a directory root. Read-only handles do not expose this capability. The adapter verifies the observed values after native `touch`, so unsupported filesystem date ranges are not silently accepted. In Synced mode a verified read descriptor is acquired before mutation and synchronized afterwards. A `TimestampUpdateException` reports whether the requested seconds were observed before a later verification/synchronization failure. See [timestamp mutation semantics](docs/mutations.md#timestamp-mutation). Native timestamp policies and subsequent reads may change observations.
+
+Create-only file writes reject a supported occupied target of either kind with `EntryAlreadyExistsException`. Wrong-kind parents and unsupported native entries are not target collisions; Replace/Upsert retain type-mismatch behavior.
