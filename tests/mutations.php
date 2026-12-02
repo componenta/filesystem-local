@@ -18,4 +18,12 @@ return [
     ['staging-marker-flush','src/LocalStaging.php',' || !@fflush($handle)',' /* skip marker flush */','tests/staging-failures.php'],
     ['staging-cleanup-primary','src/LocalStaging.php','throw new MutationCleanupException(false, $failure, $cleanup);','throw $cleanup;','tests/staging-failures.php'],
     ['staging-finish-committed','src/LocalStaging.php','new MutationCleanupException($published, $failure, $cleanup)','new MutationCleanupException(false, $failure, $cleanup)','tests/staging-failures.php'],
+    ['staging-at-path-limit','src/LocalTreeMutation.php','- $prefixLength > 4095','- $prefixLength >= 4095','tests/staging-boundaries.php'],
+    ['staging-state-prepare','src/LocalStagedFile.php','$this->created || $this->finished','$this->created && $this->finished','tests/staging-boundaries.php'],
+    ['staging-state-publish','src/LocalStagedFile.php','!$this->prepared || $this->finished','!$this->prepared && $this->finished','tests/staging-boundaries.php'],
+    ['lock-pool-path-boundary','src/LocalFileLocks.php',"strlen(\$payload . '/protocol') > 4095","strlen(\$payload . '/protocol') >= 4095",'tests/staging-boundaries.php'],
+    ['lock-pool-protocol-flush','src/LocalFileLocks.php','!== strlen($content) || !@fflush($handle)','!== strlen($content) && !@fflush($handle)','tests/staging-boundaries.php'],
+    ['native-copy-reported-count','src/LocalTreeMutation.php',"\$copied === false || \$copied !== \$stat['size']","\$copied === false && \$copied !== \$stat['size']",'tests/staging-boundaries.php'],
+    ['native-copy-eof','src/LocalTreeMutation.php',"@fread(\$input, 1) !== '' || !feof(\$input)","@fread(\$input, 1) !== '' && !feof(\$input)",'tests/staging-boundaries.php'],
+    ['tree-root-destination','src/LocalTreeMutation.php','$source->isRoot || $destination->isRoot','$source->isRoot && $destination->isRoot','tests/staging-boundaries.php'],
 ];
