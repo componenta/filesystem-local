@@ -131,17 +131,38 @@ final class LocalNamespace
         return $now;
     }
 
-    /** Provision a permanent, bounded pool. Only the first constructor needs exclusive root admission. */
-    public function initializeFileLocks(int $waitMilliseconds): void
+    /** Configuration check at construction: never adopt an incompatible root protocol. */
+    public function validateWriterProtocol(FileMutationLockMode $mode): void
     {
         $this->rootStat();
-        if (LocalFileLocks::inspect($this, $this->root, $this->device) !== null) return;
-        $locks = $this->lock($waitMilliseconds);
+        if ($mode !== FileMutationLockMode::Hierarchical
+            && LocalFileLocks::inspect($this, $this->root, $this->device, true) !== null) {
+            throw new UnsafeEntryException('This root requires the hierarchical mutation protocol.');
+        }
+    }
+
+    /** Provision a permanent, bounded pool. Only the first constructor needs exclusive root admission. */
+    public function initializeFileLocks(int $waitMilliseconds, FileMutationLockMode $mode): void
+    {
+        $hierarchical = $mode === FileMutationLockMode::Hierarchical;
+        $this->validateWriterProtocol($mode);
+        if (LocalFileLocks::inspect($this, $this->root, $this->device, $hierarchical) !== null) return;
+        // Provisioning is an administrative, exclusive-root operation. A mode
+        // migration still requires stopping every writer of previous revisions.
+        $locks = $this->lockRoot($waitMilliseconds, LOCK_EX);
         $failure = null;
         $completed = false;
         try {
-            if (LocalFileLocks::inspect($this, $this->root, $this->device) === null) {
-                LocalFileLocks::create($this->root);
+            $this->validateWriterProtocol($mode);
+            if (LocalFileLocks::inspect($this, $this->root, $this->device, $hierarchical) === null) {
+                if ($hierarchical) {
+                    // A distinct protocol must not be silently enabled on an
+                    // existing populated root (potentially with old writers).
+                    foreach ($this->names($this->root) as $name) {
+                        throw new \Componenta\Filesystem\Exception\InvalidOperationException('Provision hierarchical coordination on an empty, quiescent root.');
+                    }
+                }
+                LocalFileLocks::create($this->root, $hierarchical);
             }
             $completed = true;
         } catch (\Throwable $e) {
@@ -152,8 +173,14 @@ final class LocalNamespace
         }
     }
 
-    /** @return list<resource> Shared topology barrier without destination locks. */
-    public function lockTopologyShared(int $waitMilliseconds): array
+    /** @return list<resource> Shared root barrier without destination locks. */
+    public function lockTopologyShared(int $waitMilliseconds, FileMutationLockMode $mode): array
+    {
+        return $this->lockRoot($waitMilliseconds, LOCK_SH, $mode);
+    }
+
+    /** @return list<resource> */
+    private function lockRoot(int $waitMilliseconds, int $lockMode, ?FileMutationLockMode $protocol = null): array
     {
         if ($waitMilliseconds < 0 || $waitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
@@ -162,8 +189,9 @@ final class LocalNamespace
         $budget = $waitMilliseconds * 1000000;
         $locks = [];
         try {
-            $this->lockNative($this->root, $this->rootStat(), LOCK_SH, $started, $budget, $locks);
+            $this->lockNative($this->root, $this->rootStat(), $lockMode, $started, $budget, $locks);
             $this->rootStat();
+            if ($protocol !== null) $this->assertWriterProtocol($protocol);
             return $locks;
         } catch (\Throwable $failure) {
             self::releaseLocks($locks, false, $failure);
@@ -172,10 +200,33 @@ final class LocalNamespace
     }
 
     /**
-     * An empty path set requests the exclusive topology barrier. File mutations
+     * Check the persisted protocol under the root lock. For legacy roots, the
+     * constructor has already checked absence; this positive check also detects
+     * a normally visible marker provisioned after construction. Live protocol
+     * migration and native modification of the pool are not supported.
+     * @return array{string, array<string|int,int>}|null
+     */
+    private function assertWriterProtocol(FileMutationLockMode $mode): ?array
+    {
+        if ($mode === FileMutationLockMode::Hierarchical) {
+            return LocalFileLocks::inspect($this, $this->root, $this->device, true)
+                ?? throw new UnsafeEntryException('Initialized hierarchical lock pool is missing.');
+        }
+        $marker = $this->root . '/' . LocalFileLocks::HIERARCHICAL_NAME;
+        clearstatcache(true, $marker);
+        if (@lstat($marker) !== false) {
+            throw new UnsafeEntryException('This root requires the hierarchical mutation protocol.');
+        }
+        return null;
+    }
+
+    /**
+     * An empty path set requests the exclusive root barrier. File mutations
      * share the root barrier and lock their existing direct parents (exclusive
      * in the default mode, shared plus exclusive stripes in Striped mode),
      * except when a direct parent is the root itself (exclusive root fallback).
+     * Hierarchical mode instead locks logical prefixes under a shared root;
+     * each requested path is exclusive, its proper ancestors shared.
      * @param list<StoragePath> $filePaths
      * @return list<resource>
      */
@@ -184,9 +235,15 @@ final class LocalNamespace
         if ($waitMilliseconds < 0 || $waitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
         }
+        $hierarchical = $fileMode === FileMutationLockMode::Hierarchical;
         $parents = [];
         $exclusive = $filePaths === [];
         foreach ($filePaths as $path) {
+            if ($hierarchical) {
+                $this->nativePath($path);
+                if ($path->isRoot) $exclusive = true;
+                continue;
+            }
             $parent = $path->parent;
             if ($parent === null || $parent->isRoot) {
                 $exclusive = true;
@@ -201,7 +258,21 @@ final class LocalNamespace
             $root = $this->rootStat();
             $this->lockNative($this->root, $root, $exclusive ? LOCK_EX : LOCK_SH, $started, $budget, $locks);
             $this->rootStat();
+            $hierarchyPool = $this->assertWriterProtocol($fileMode);
             if ($exclusive) return $locks;
+
+            if ($hierarchical) {
+                if ($hierarchyPool === null) throw new UnsafeEntryException('Hierarchical lock pool is missing.');
+                // Resolve only the logical prefixes, not native entries: even
+                // missing paths have stable locks, and topology can change on
+                // unrelated branches while this root barrier is held.
+                foreach (LocalFileLocks::hierarchy($filePaths) as $slot => $mode) {
+                    [$native, $stat] = LocalFileLocks::entry($hierarchyPool, $slot);
+                    $this->lockNative($native, $stat, $mode, $started, $budget, $locks, true);
+                }
+                $this->rootStat();
+                return $locks;
+            }
 
             // Directory topology cannot change under the shared root barrier.
             // File operations cannot create, remove, or rename a directory.

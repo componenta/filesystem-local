@@ -8,7 +8,7 @@ use Componenta\Filesystem\StoragePath;
 use Componenta\Filesystem\Exception\{EntryAlreadyExistsException, InvalidOperationException, InvalidPathException, ReadException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationCleanupException, PartialDirectoryDeletionException, UnsafeEntryException};
 
-/** @internal Runs entirely under LocalMutation's exclusive topology barrier. */
+/** @internal Runs under LocalMutation's exclusive root or subtree protection. */
 final readonly class LocalTreeMutation
 {
     public function __construct(

@@ -14,6 +14,7 @@ final class LocalStagedFile
 {
     private readonly string $directory;
     private readonly string $temporary;
+    private readonly string $stagingParent;
     /** @var resource|null */
     private mixed $handle = null;
     private bool $created = false;
@@ -21,9 +22,10 @@ final class LocalStagedFile
     private bool $published = false;
     private bool $finished = false;
 
-    public function __construct(private readonly string $target, private readonly FilePublicationMode $publicationMode)
+    public function __construct(private readonly string $target, private readonly FilePublicationMode $publicationMode, ?string $stagingParent = null)
     {
-        $this->directory = LocalStaging::pathFor($target);
+        $this->stagingParent = $stagingParent ?? dirname($target);
+        $this->directory = LocalStaging::pathFor($this->stagingParent . '/data');
         $this->temporary = $this->directory . '/' . LocalStaging::PAYLOAD;
         LocalStaging::create($this->directory);
     }
@@ -71,7 +73,11 @@ final class LocalStagedFile
         } finally {
             $this->finish($failure);
         }
-        if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::directory(dirname($this->target), true);
+        if ($this->publicationMode === FilePublicationMode::Synced) {
+            $parent = dirname($this->target);
+            LocalSync::directory($parent, true);
+            if ($parent !== $this->stagingParent) LocalSync::directory($this->stagingParent, true);
+        }
     }
 
     /** Attempt cleanup exactly once; an unsuccessful attempt remains recoverable where verified. */

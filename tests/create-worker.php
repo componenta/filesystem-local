@@ -8,7 +8,11 @@ use Componenta\Filesystem\Local\{FileMutationLockMode, WritableLocalFilesystem};
 use Componenta\Filesystem\WriteMode;
 
 require __DIR__.'/bootstrap.php';
-$storage = new WritableLocalFilesystem($argv[1], $factories[0], fileMutationLockMode: ($argv[4] ?? '') === 'striped' ? FileMutationLockMode::Striped : FileMutationLockMode::PerDirectory);
+$storage = new WritableLocalFilesystem($argv[1], $factories[0], fileMutationLockMode: match ($argv[4] ?? '') {
+    'striped' => FileMutationLockMode::Striped,
+    'hierarchical' => FileMutationLockMode::Hierarchical,
+    default => FileMutationLockMode::PerDirectory,
+});
 $file = $storage->file($argv[3] ?? 'race');
 echo "ready\n";
 fflush(STDOUT);

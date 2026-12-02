@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-/** Coordination granularity of file mutations below the storage root. */
+/** Coordination protocol for file and (in Hierarchical mode) tree mutations. */
 enum FileMutationLockMode
 {
     case PerDirectory;
     case Striped;
+    case Hierarchical;
 }

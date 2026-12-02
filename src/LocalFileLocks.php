@@ -12,8 +12,10 @@ use Componenta\Filesystem\Local\Exception\{MutationCleanupException, UnsafeEntry
 final class LocalFileLocks
 {
     public const string NAME = LocalNamespace::STAGING_PREFIX . 'locks-v1';
+    public const string HIERARCHICAL_NAME = LocalNamespace::STAGING_PREFIX . 'hierarchical-locks-v1';
     private const string MARKER = 'protocol';
     private const string SIGNATURE = "componenta/filesystem-local file locks v1:256:sha256-prefix-2\n";
+    private const string HIERARCHICAL_SIGNATURE = "componenta/filesystem-local hierarchical locks v1:256:sha256-prefix-2\n";
     private const int COUNT = 256;
 
     public static function stripe(StoragePath $path): string
@@ -21,15 +23,40 @@ final class LocalFileLocks
         return 'slot-' . substr(hash('sha256', $path->value), 0, 2);
     }
 
-    /** @return array{string, array<string|int, int>}|null */
-    public static function inspect(LocalNamespace $namespace, string $root, int $device): ?array
+    /** @param list<StoragePath> $paths
+     * @return array<string, int> Sorted, strongest-mode-per-stripe prefix requests.
+     */
+    public static function hierarchy(array $paths): array
     {
-        $directory = $root . '/' . self::NAME;
+        $slots = [];
+        foreach ($paths as $path) {
+            if ($path->isRoot) continue;
+            $segments = explode('/', $path->value);
+            $last = count($segments) - 1;
+            $prefix = hash_init('sha256');
+            foreach ($segments as $i => $segment) {
+                if ($i !== 0) hash_update($prefix, '/');
+                hash_update($prefix, $segment);
+                $slot = 'slot-' . substr(hash_final(hash_copy($prefix)), 0, 2);
+                $mode = $i === $last ? LOCK_EX : LOCK_SH;
+                if (($slots[$slot] ?? null) !== LOCK_EX) $slots[$slot] = $mode;
+            }
+        }
+        ksort($slots, SORT_STRING);
+        return $slots;
+    }
+
+    /** @return array{string, array<string|int, int>}|null */
+    public static function inspect(LocalNamespace $namespace, string $root, int $device, bool $hierarchical = false): ?array
+    {
+        $name = $hierarchical ? self::HIERARCHICAL_NAME : self::NAME;
+        $signature = $hierarchical ? self::HIERARCHICAL_SIGNATURE : self::SIGNATURE;
+        $directory = $root . '/' . $name;
         clearstatcache(true, $directory);
         $stat = @lstat($directory);
         if ($stat === false) {
-            foreach ($namespace->names($root) as $name) {
-                if ($name === self::NAME) throw new UnsafeEntryException('Cannot inspect the file lock pool.');
+            foreach ($namespace->names($root) as $entryName) {
+                if ($entryName === $name) throw new UnsafeEntryException('Cannot inspect the file lock pool.');
             }
             return null;
         }
@@ -37,8 +64,8 @@ final class LocalFileLocks
             throw new UnsafeEntryException('Unsafe file lock pool directory.');
         }
         $marker = $directory . '/' . self::MARKER;
-        $metadata = self::regular($marker, $stat, strlen(self::SIGNATURE));
-        if (@file_get_contents($marker, false, null, 0, $metadata['size'] + 1) !== self::SIGNATURE) {
+        $metadata = self::regular($marker, $stat, strlen($signature));
+        if (@file_get_contents($marker, false, null, 0, $metadata['size'] + 1) !== $signature) {
             throw new UnsafeEntryException('Unrecognized file lock pool protocol.');
         }
         return [$directory, $stat];
@@ -69,9 +96,10 @@ final class LocalFileLocks
     }
 
     /** Provision once under the exclusive root lock, with atomic directory publication. */
-    public static function create(string $root): void
+    public static function create(string $root, bool $hierarchical = false): void
     {
-        $target = $root . '/' . self::NAME;
+        $target = $root . '/' . ($hierarchical ? self::HIERARCHICAL_NAME : self::NAME);
+        $signature = $hierarchical ? self::HIERARCHICAL_SIGNATURE : self::SIGNATURE;
         $container = LocalStaging::pathFor($target);
         $payload = $container . '/' . LocalStaging::PAYLOAD;
         if (strlen($payload . '/protocol') > 4095) throw new InvalidPathException('Lock pool staging path is too long.');
@@ -87,7 +115,7 @@ final class LocalFileLocks
             for ($i = 0; $i < self::COUNT; ++$i) {
                 self::createEntry($payload . '/slot-' . sprintf('%02x', $i), '', $created);
             }
-            self::createEntry($payload . '/' . self::MARKER, self::SIGNATURE, $created);
+            self::createEntry($payload . '/' . self::MARKER, $signature, $created);
             if (!@rename($payload, $target)) throw new WriteException('Cannot publish file lock pool.');
             $published = true;
         } catch (\Throwable $e) {

@@ -9,7 +9,7 @@ use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExi
 use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationBusyException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PreparedWriteBusyException, PublicationSyncException, UnsafeEntryException};
 use Componenta\Stdlib\ResourceStreamWriter;
 
-/** @internal File mutations share the topology barrier; directory changes own it exclusively. */
+/** @internal Coordinates mutations through the configured root protocol. */
 final readonly class LocalMutation
 {
     public function __construct(
@@ -69,16 +69,21 @@ final readonly class LocalMutation
     public function writePrepared(StoragePath $path, iterable $chunks, WriteMode $mode): void
     {
         $parent = $path->parent;
-        // A root child requires exclusive root admission. Never upgrade a held
-        // shared flock: doing so could create a gap in staging protection.
-        if ($parent === null || $parent->isRoot) {
+        // Legacy modes require exclusive root admission for a root child. Never
+        // upgrade a held shared flock: doing so could create a protection gap.
+        $hierarchical = $this->fileMutationLockMode === FileMutationLockMode::Hierarchical;
+        if ($parent === null || ($parent->isRoot && !$hierarchical)) {
             $this->write($path, $chunks, $mode);
             return;
         }
-        $this->underLocks($this->namespace->lockTopologyShared($this->lockWaitMilliseconds), function () use ($path, $parent, $chunks, $mode): void {
+        $this->underLocks($this->namespace->lockTopologyShared($this->lockWaitMilliseconds, $this->fileMutationLockMode), function () use ($path, $parent, $chunks, $mode, $hierarchical): void {
             $target = $this->namespace->nativePath($path);
             $this->namespace->requireEntry($parent, true);
-            $this->stage($target, $chunks, $path, $mode);
+            // In hierarchical mode the destination parent may be moved during
+            // preparation. Keep the payload in the stable root, not in that
+            // subtree, and resolve the destination again after admission.
+            $stagingParent = $hierarchical ? $this->namespace->nativePath(new StoragePath()) : null;
+            $this->stage($target, $chunks, $path, $mode, $stagingParent);
         });
     }
 
@@ -98,9 +103,9 @@ final readonly class LocalMutation
     }
 
     /** @param iterable<string> $chunks */
-    private function stage(string $target, iterable $chunks, ?StoragePath $deferredPath = null, WriteMode $mode = WriteMode::Upsert): void
+    private function stage(string $target, iterable $chunks, ?StoragePath $deferredPath = null, WriteMode $mode = WriteMode::Upsert, ?string $stagingParent = null): void
     {
-        $staged = new LocalStagedFile($target, $this->publicationMode);
+        $staged = new LocalStagedFile($target, $this->publicationMode, $stagingParent);
         $failure = null;
         try {
             $staged->prepare($chunks);
@@ -108,8 +113,8 @@ final readonly class LocalMutation
                 $staged->publish();
                 return;
             }
-            // Topology protection remains held continuously; the second shared
-            // root acquisition is compatible and keeps the existing lock order.
+            // Root protection remains held continuously; the second shared root
+            // acquisition is compatible and keeps the configured lock order.
             try {
                 $locks = $this->namespace->lock($this->lockWaitMilliseconds, [$deferredPath], $this->fileMutationLockMode);
             } catch (MutationBusyException $e) {
@@ -202,21 +207,30 @@ final readonly class LocalMutation
 
     public function copyDirectory(StoragePath $source, StoragePath $destination): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->copy($source, $destination));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->copy($source, $destination), ...$this->treePaths($source, $destination));
     }
 
     public function moveDirectory(StoragePath $source, StoragePath $destination): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->move($source, $destination));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->move($source, $destination), ...$this->treePaths($source, $destination));
     }
 
     public function deleteRecursively(StoragePath $path): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->delete($path));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->delete($path), ...$this->treePaths($path));
+    }
+
+    /** @return list<StoragePath> */
+    private function treePaths(StoragePath ...$paths): array
+    {
+        return $this->fileMutationLockMode === FileMutationLockMode::Hierarchical ? $paths : [];
     }
 
     public function createDirectory(StoragePath $path, bool $recursive): void
     {
+        // Recursive mkdir can create previously missing ancestors. Cover the
+        // entire top-level branch, without a shared-to-exclusive lock upgrade.
+        $lockPath = $recursive && !$path->isRoot ? new StoragePath(explode('/', $path->value, 2)[0]) : $path;
         $this->locked(function () use ($path, $recursive): void {
             $missing = [];
             $current = $path;
@@ -243,7 +257,7 @@ final readonly class LocalMutation
                     LocalSync::namespaceDirectory($this->namespace, $parent, $created, $created === $total);
                 }
             }
-        });
+        }, ...$this->treePaths($lockPath));
     }
 
     public function delete(StoragePath $path, bool $directory): void
@@ -264,6 +278,6 @@ final readonly class LocalMutation
                 $parent = $path->parent ?? throw new \LogicException('Cannot delete the storage root.');
                 LocalSync::namespaceDirectory($this->namespace, $parent, 1, true);
             }
-        }, ...($directory ? [] : [$path]));
+        }, ...($directory ? $this->treePaths($path) : [$path]));
     }
 }

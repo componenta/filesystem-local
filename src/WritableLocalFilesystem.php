@@ -31,8 +31,10 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
             throw new \InvalidArgumentException('Native fsync is unavailable.');
         }
         parent::__construct($root, $streams);
-        if ($fileMutationLockMode === FileMutationLockMode::Striped) {
-            $this->namespace->initializeFileLocks($lockWaitMilliseconds);
+        if ($fileMutationLockMode === FileMutationLockMode::PerDirectory) {
+            $this->namespace->validateWriterProtocol($fileMutationLockMode);
+        } else {
+            $this->namespace->initializeFileLocks($lockWaitMilliseconds, $fileMutationLockMode);
         }
         $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds, $maxTreeEntries, $treeDeletionSyncMode, $fileMutationLockMode);
     }
@@ -43,7 +45,7 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         $path = is_string($parent) ? new StoragePath($parent) : $parent;
         [$native] = $this->namespace->requireEntry($path, true);
         foreach ($this->namespace->names($native) as $name) {
-            if ($path->isRoot && $name === LocalFileLocks::NAME) continue;
+            if ($path->isRoot && in_array($name, [LocalFileLocks::NAME, LocalFileLocks::HIERARCHICAL_NAME], true)) continue;
             if (str_starts_with($name, LocalNamespace::STAGING_PREFIX)) yield $name;
         }
     }
