@@ -60,7 +60,8 @@
         "mutate:automatic": "@php .ci/filesystem/tests/Tools/mutation-auto.php .",
         "mutate:report": "@php .ci/filesystem/tests/Tools/mutation-auto-report.php .",
         "benchmark:workloads": "@php benchmarks/workloads.php",
-        "benchmark:admission": "@php benchmarks/admission.php"
+        "benchmark:admission": "@php benchmarks/admission.php",
+        "benchmark:read-iterator": "@php benchmarks/read-iterator.php"
     },
     "extra": {
         "branch-alias": {
