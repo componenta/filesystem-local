@@ -32,7 +32,7 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
 
-- `componenta/filesystem`: `a74bdc040085cfcebb388ca0a7a591f358b92619`
+- `componenta/filesystem`: `38ec2ea69c6639ffd18da205091fbaca7e9ed100`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
 - `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 
@@ -183,3 +183,5 @@ Writable file and directory handles implement `TimestampWritableEntryInterface`.
 Create-only file writes reject a supported occupied target of either kind with `EntryAlreadyExistsException`. Wrong-kind parents and unsupported native entries are not target collisions; Replace/Upsert retain type-mismatch behavior.
 
 `composer coverage` measures executable-line coverage with Xdebug and the pinned Core development fixture in `.ci/filesystem`. CI reports PHP 8.4 line coverage as a downloadable artifact, including per-file uncovered lines; ordinary tests and PHPStan continue on PHP 8.4/8.5. Normally terminating PHP script workers are included, but killed workers and `php -r` invocations cannot supply records through the prepend hook. This is not branch or mutation coverage.
+
+`composer mutate:targeted` runs the selected behavioral mutation manifest using the pinned Core tool. It tests a private copy, verifies the baseline and syntax, and reports survived, invalid and inconclusive mutations separately. This is a targeted regression sensitivity check, not an exhaustive automatic mutation score.
