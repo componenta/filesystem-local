@@ -28,7 +28,14 @@ try {
         // Static path attacks are denied, including links inside the root.
         symlink($base.'/outside',$root.'/link'); fails(UnsafeEntryException::class,static fn()=>$fs->file('link')->read()); fails(UnsafeEntryException::class,static fn()=>$fs->file('link')->exists()); fails(UnsafeEntryException::class,static fn()=>paths($fs->root)); unlink($root.'/link');
         symlink($base,$root.'/dir-link'); fails(UnsafeEntryException::class,static fn()=>$fs->file('dir-link/outside')->read()); unlink($root.'/dir-link');
-        link($base.'/outside',$root.'/hard'); fails(UnsafeEntryException::class,static fn()=>$fs->file('hard')->read()); unlink($root.'/hard');
+        link($base.'/outside',$root.'/hard');
+        try {
+            // Namespace admission must fail even without opening a native read handle.
+            fails(UnsafeEntryException::class,static fn()=>$fs->file('hard')->exists());
+            fails(UnsafeEntryException::class,static fn()=>$fs->file('hard')->metadata());
+            fails(UnsafeEntryException::class,static fn()=>paths($fs->root));
+            fails(UnsafeEntryException::class,static fn()=>$fs->file('hard')->read());
+        } finally { unlink($root.'/hard'); }
         if(function_exists('posix_mkfifo')){posix_mkfifo($root.'/fifo',0600);fails(UnsafeEntryException::class,static fn()=>$fs->file('fifo')->read());unlink($root.'/fifo');}
         fails(InvalidPathException::class,static fn()=>$fs->file('../outside')); fails(InvalidPathException::class,static fn()=>$fs->file(str_repeat('x',256))->exists());
         file_put_contents($root.'/bad:name','bad');fails(InvalidPathException::class,static fn()=>paths($fs->root));unlink($root.'/bad:name');

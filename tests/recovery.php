@@ -67,7 +67,14 @@ namespace {
             same('tree-data',$fs->file('source/data')->read());
             LocalStaging::create($path);
             file_put_contents($path.'/owner','wrong'); fails(UnsafeEntryException::class,static fn()=>$fs->recoverStaging('a',$name));
-            file_put_contents($path.'/owner',LocalStaging::marker($name));
+            // An equal-length forgery passes the size check but must fail the signature check.
+            $signature=LocalStaging::marker($name);
+            $forged='X'.substr($signature,1);
+            same(strlen($signature),strlen($forged));
+            file_put_contents($path.'/owner',$forged);
+            fails(UnsafeEntryException::class,static fn()=>$fs->recoverStaging('a',$name));
+            same($forged,file_get_contents($path.'/owner'));
+            file_put_contents($path.'/owner',$signature);
             file_put_contents($path.'/foreign','keep'); fails(UnsafeEntryException::class,static fn()=>$fs->recoverStaging('a',$name)); same('keep',file_get_contents($path.'/foreign')); unlink($path.'/foreign');
             chmod($path,0755); fails(UnsafeEntryException::class,static fn()=>$fs->recoverStaging('a',$name)); chmod($path,0700);
             chmod($path.'/owner',0644); fails(UnsafeEntryException::class,static fn()=>$fs->recoverStaging('a',$name)); chmod($path.'/owner',0600);
