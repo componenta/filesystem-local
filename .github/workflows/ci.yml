@@ -105,3 +105,21 @@ jobs:
             .coverage/admission.json
           include-hidden-files: true
           if-no-files-found: error
+
+  registry-probe:
+    if: startsWith(github.ref, 'refs/heads/audit/registry-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          tools: composer:v2
+          coverage: none
+      - name: Resolve and install stable registry dependencies without fixtures
+        env:
+          COMPOSER_HOME: ${{ runner.temp }}/componenta-registry-probe
+        run: |
+          composer validate --strict
+          composer update --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts
+          composer show --installed
