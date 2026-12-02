@@ -39,4 +39,6 @@ return [
     ['batch-name-type','src/LocalMutation.php','!is_string($item[0]) || !is_string($item[1])','!is_string($item[0]) && !is_string($item[1])','tests/batch-create.php'],
     ['batch-list-validation','src/LocalMutation.php','|| !array_is_list($item) ','/* skipped list guard */ ','tests/batch-create.php'],
     ['batch-exclusive-admission','src/LocalMutation.php','}, ...$this->treePaths($directory));','}, $directory->join("not-the-parent"));','tests/batch-parallel.php'],
+    ['directory-name-buffer-boundary','src/LocalNamespace.php','$this->bufferedDirectoryNames >= $this->maxBufferedDirectoryNames','$this->bufferedDirectoryNames > $this->maxBufferedDirectoryNames','tests/deep-listing.php'],
+    ['directory-name-buffer-release','src/LocalNamespace.php','$this->bufferedDirectoryNames -= $reserved;','/* leaked reservation */','tests/deep-listing.php'],
 ];

@@ -14,9 +14,12 @@ class LocalFilesystem implements FilesystemInterface, DirectoryEntrySourceInterf
     public LocalDirectory $root { get => $this->directory(); }
     protected readonly LocalNamespace $namespace;
 
-    public function __construct(string $root, protected readonly StreamFactoryInterface $streams)
-    {
-        $this->namespace = new LocalNamespace($root);
+    public function __construct(
+        string $root,
+        protected readonly StreamFactoryInterface $streams,
+        public readonly int $maxBufferedDirectoryNames = 65536,
+    ) {
+        $this->namespace = new LocalNamespace($root, $maxBufferedDirectoryNames);
     }
 
     private function __clone() {}

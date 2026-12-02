@@ -20,6 +20,7 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         public readonly ?int $maxTreeEntries = null,
         public readonly TreeDeletionSyncMode $treeDeletionSyncMode = TreeDeletionSyncMode::PerEntry,
         public readonly FileMutationLockMode $fileMutationLockMode = FileMutationLockMode::PerDirectory,
+        int $maxBufferedDirectoryNames = 65536,
     ) {
         if ($lockWaitMilliseconds < 0 || $lockWaitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
@@ -30,7 +31,7 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         if ($publicationMode === FilePublicationMode::Synced && !function_exists('fsync')) {
             throw new \InvalidArgumentException('Native fsync is unavailable.');
         }
-        parent::__construct($root, $streams);
+        parent::__construct($root, $streams, $maxBufferedDirectoryNames);
         if ($fileMutationLockMode === FileMutationLockMode::PerDirectory) {
             $this->namespace->validateWriterProtocol($fileMutationLockMode);
         } else {

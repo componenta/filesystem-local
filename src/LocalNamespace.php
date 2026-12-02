@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{DirectoryMetadata, FileMetadata, StoragePath};
-use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, WriteException};
+use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, ReadCleanupException, UnsafeEntryException};
 
 /** @internal Trusted Linux namespace. Not a security sandbox against concurrent hostile renames. */
@@ -20,9 +20,11 @@ final class LocalNamespace
     private readonly int $inode;
     private const int MAX_OPEN_CHILD_LISTINGS = 16;
     private int $activeChildListings = 0;
+    private int $bufferedDirectoryNames = 0;
 
-    public function __construct(string $root)
+    public function __construct(string $root, private readonly int $maxBufferedDirectoryNames = 65536)
     {
+        if ($maxBufferedDirectoryNames < 0) throw new \InvalidArgumentException('Directory name buffer budget must be nonnegative.');
         if (PHP_OS_FAMILY !== 'Linux') throw new \InvalidArgumentException('Local adapter currently supports Linux only.');
         if (!str_starts_with($root, '/') || str_contains($root, "\0")) throw new InvalidPathException('An absolute Linux root is required.');
         clearstatcache(true);
@@ -502,8 +504,25 @@ final class LocalNamespace
     private function childNames(string $native): \Generator
     {
         if ($this->activeChildListings >= self::MAX_OPEN_CHILD_LISTINGS) {
-            $names = iterator_to_array($this->names($native), false);
-            yield from $names;
+            $names = [];
+            $reserved = 0;
+            try {
+                foreach ($this->names($native) as $name) {
+                    // Hidden staging/lock infrastructure is never emitted.
+                    if (str_starts_with($name, self::STAGING_PREFIX)) continue;
+                    if ($this->bufferedDirectoryNames >= $this->maxBufferedDirectoryNames) {
+                        throw new TraversalLimitExceededException('Local directory name buffer budget exceeded.');
+                    }
+                    $names[] = $name;
+                    ++$this->bufferedDirectoryNames;
+                    ++$reserved;
+                }
+                yield from $names;
+            } finally {
+                // A failed snapshot or an abandoned suspended traversal must
+                // release exactly its own reservation, even when interleaved.
+                $this->bufferedDirectoryNames -= $reserved;
+            }
             return;
         }
 
