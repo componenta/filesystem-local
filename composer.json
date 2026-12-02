@@ -45,7 +45,8 @@
             "@php tests/timestamps.php",
             "@php tests/read-cleanup.php"
         ],
-        "analyse": "@php vendor/bin/phpstan analyse src --level=max --no-progress"
+        "analyse": "@php vendor/bin/phpstan analyse src --level=max --no-progress",
+        "coverage": "@php .ci/filesystem/tests/Tools/coverage.php ."
     },
     "extra": {
         "branch-alias": {
