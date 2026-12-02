@@ -133,6 +133,14 @@ namespace {
                 rejects(InvalidPathException::class,static fn()=>new LocalFilesystem($invalid,$factory));
             }
             $fs=new LocalFilesystem($root,$factory);$ns=new LocalNamespace($root);
+            // The negative lookup optimization must not map failed stat of an
+            // existing name to absence, even when the parent is enumerable.
+            $missingProbe = $root.'/negative-lookup-probe';
+            file_put_contents($missingProbe, 'data');
+            try {
+                statFault('lstat',$missingProbe,static fn(array $s):bool=>false,static fn()=>$fs->file('negative-lookup-probe')->exists(),ReadException::class);
+            } finally { unlink($missingProbe); }
+            same(false,$fs->file('negative-lookup-probe')->exists());
             same(null,$fs->root->parent);same('',$fs->directory('d')->parent->path->value);
             same('d',$fs->file('d/f')->parent->path->value);
             same($root.'/'.str_repeat('x',255),$ns->nativePath(new StoragePath(str_repeat('x',255))));

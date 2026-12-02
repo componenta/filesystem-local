@@ -89,9 +89,7 @@ final class LocalNamespace
             clearstatcache(true, $native);
             $stat = @lstat($native);
             if ($stat === false) {
-                foreach ($this->names($parent) as $name) {
-                    if ($name === $segment) throw new ReadException('Cannot inspect an existing native entry.');
-                }
+                if ($this->containsNativeName($parent, $segment)) throw new ReadException('Cannot inspect an existing native entry.');
                 return null;
             }
             if ($stat['dev'] !== $this->device) throw new UnsafeEntryException('Cross-device entries are not supported.');
@@ -449,6 +447,32 @@ final class LocalNamespace
         } catch (\Throwable $failure) {
             LocalSync::close($handle, false, $failure);
             throw $failure;
+        }
+    }
+
+    /**
+     * Negative lookup must prove absence, not merely trust a failed lstat.
+     * No values escape this loop, so one scoped warning handler is sufficient
+     * for the complete scan; no per-entry generator or handler churn.
+     */
+    private function containsNativeName(string $parent, string $expected): bool
+    {
+        $handle = @opendir($parent);
+        if ($handle === false) throw new ReadException('Unable to enumerate native directory.');
+        try {
+            set_error_handler(static function (int $severity, string $message): never {
+                throw new ReadException('Native directory enumeration failed.');
+            }, E_WARNING);
+            try {
+                while (($name = readdir($handle)) !== false) {
+                    if ($name === $expected) return true;
+                }
+                return false;
+            } finally {
+                restore_error_handler();
+            }
+        } finally {
+            closedir($handle);
         }
     }
 
