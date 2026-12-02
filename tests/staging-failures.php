@@ -71,7 +71,7 @@ namespace Componenta\Filesystem\Local {
 namespace {
     use Componenta\Filesystem\Exception\WriteException;
     use Componenta\Filesystem\Local\{LocalStaging,WritableLocalFilesystem};
-    use Componenta\Filesystem\Local\Exception\{MutationCleanupException,UnsafeEntryException};
+    use Componenta\Filesystem\Local\Exception\{MutationCleanupException,PartialFileCreationException,UnsafeEntryException};
 
     require __DIR__.'/bootstrap.php';
     $root=sys_get_temp_dir().'/componenta-staging-failure-'.bin2hex(random_bytes(12));
@@ -94,6 +94,37 @@ namespace {
                 same([],iterator_to_array($fs->stagingNames(),false),$fault);
                 same(false,is_resource($stageMarkerHandle),$fault);
             }
+
+            // Batch reporting uses the same staging lifecycle for constructor,
+            // preparation and cleanup failures, without guessing by exception type.
+            foreach(['container-mkdir','container-chmod','marker-open','marker-chmod','marker-short-write','marker-flush','marker-close'] as $fault){
+                $stageFaults=[$fault];
+                try {
+                    $batch=fails(PartialFileCreationException::class,static fn()=>$fs->root->createFiles([['batch-failed','a'],['batch-later','b']]));
+                } finally {$stageFaults=[];}
+                same(0,$batch->completedFiles);same('batch-failed',$batch->failedPath->value);
+                same(false,$batch->failedFilePublished);same(true,$batch->getPrevious() instanceof WriteException);
+                same(false,$fs->file('batch-failed')->exists());same(false,$fs->file('batch-later')->exists());
+                same([],iterator_to_array($fs->stagingNames(),false));same(false,is_resource($stageMarkerHandle));
+            }
+            $stageFaults=['marker-flush','marker-unlink'];
+            try {
+                $batch=fails(PartialFileCreationException::class,static fn()=>$fs->root->createFiles([['batch-failed','a'],['batch-later','b']]));
+            } finally {$stageFaults=[];}
+            same(false,$batch->failedFilePublished);same(0,$batch->completedFiles);
+            same(true,$batch->getPrevious() instanceof MutationCleanupException);
+            same(false,$fs->file('batch-failed')->exists());
+            $names=iterator_to_array($fs->stagingNames(),false);same(1,count($names));
+            same(true,$fs->recoverStaging('',$names[0]));
+            $stageFaults=['container-list'];
+            try {
+                $batch=fails(PartialFileCreationException::class,static fn()=>$fs->root->createFiles([['batch-published','a'],['batch-later','b']]));
+            } finally {$stageFaults=[];}
+            same(true,$batch->failedFilePublished);same(0,$batch->completedFiles);
+            same(true,$batch->getPrevious() instanceof MutationCleanupException);
+            same('a',$fs->file('batch-published')->read());same(false,$fs->file('batch-later')->exists());
+            $names=iterator_to_array($fs->stagingNames(),false);same(1,count($names));same(true,$fs->recoverStaging('',$names[0]));
+            $fs->file('batch-published')->delete();
 
             // Both the primary operation and its cleanup fail. Retain the
             // complete cause chain and allow explicit recovery of valid remnants.

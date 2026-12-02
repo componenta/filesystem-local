@@ -53,6 +53,7 @@ final readonly class LocalMutation
                 $failure instanceof PublicationSyncException => $failure->published,
                 $failure instanceof NamespaceSyncException => $failure->completed ? true : null,
                 $failure instanceof PreparedWriteBusyException => false,
+                $failure instanceof PartialFileCreationException => $failure->completedFiles === 0 && $failure->failedFilePublished === false ? false : null,
                 $failure instanceof TimestampUpdateException => $failure->confirmed ? true : null,
                 default => null,
             };
@@ -112,15 +113,15 @@ final readonly class LocalMutation
             }
             $completed = 0;
             foreach ($plan as [$path, $native, $content]) {
+                $staged = null;
                 try {
-                    $this->stage($native, [$content]);
+                    $staged = new LocalStagedFile($native, $this->publicationMode);
+                    $staged->write([$content]);
                 } catch (\Throwable $failure) {
-                    $published = match (true) {
-                        $failure instanceof MutationCleanupException => $failure->committed,
-                        $failure instanceof PublicationSyncException => $failure->published,
-                        default => null,
-                    };
-                    throw new PartialFileCreationException($completed, $path, $published, $failure);
+                    // A failed constructor cannot have published the file.
+                    // Otherwise retain the actual staging state, rather than
+                    // trying to infer it from the exception's concrete class.
+                    throw new PartialFileCreationException($completed, $path, $staged?->isPublished ?? false, $failure);
                 }
                 ++$completed;
             }
@@ -178,13 +179,13 @@ final readonly class LocalMutation
     private function stage(string $target, iterable $chunks, ?StoragePath $deferredPath = null, WriteMode $mode = WriteMode::Upsert, ?string $stagingParent = null): void
     {
         $staged = new LocalStagedFile($target, $this->publicationMode, $stagingParent);
+        if ($deferredPath === null) {
+            $staged->write($chunks);
+            return;
+        }
         $failure = null;
         try {
             $staged->prepare($chunks);
-            if ($deferredPath === null) {
-                $staged->publish();
-                return;
-            }
             // Root protection remains held continuously; the second shared root
             // acquisition is compatible and keeps the configured lock order.
             try {

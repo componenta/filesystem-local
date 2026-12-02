@@ -12,6 +12,13 @@ namespace Componenta\Filesystem\Local {
         if (($GLOBALS['batchObservedParent']??null)===$path) ++$GLOBALS['batchParentScans'];
         return \opendir($path);
     }
+    function fclose($stream): bool
+    {
+        $uri=stream_get_meta_data($stream)['uri'];
+        $ok=\fclose($stream);
+        if (($GLOBALS['batchLockCloseFailure']??null)===$uri) return false;
+        return $ok;
+    }
     function fsync($stream): bool
     {
         if (($GLOBALS['batchSyncFailure']??false) && stream_get_meta_data($stream)['uri']===$GLOBALS['batchObservedParent']) return false;
@@ -22,7 +29,7 @@ namespace Componenta\Filesystem\Local {
 namespace {
     use Componenta\Filesystem\Exception\{EntryAlreadyExistsException,EntryNotFoundException,InvalidPathException,SizeLimitExceededException,TraversalLimitExceededException};
     use Componenta\Filesystem\Local\{FileMutationLockMode,FilePublicationMode,WritableLocalFilesystem};
-    use Componenta\Filesystem\Local\Exception\{MutationBusyException,PartialFileCreationException,UnsafeEntryException};
+    use Componenta\Filesystem\Local\Exception\{MutationBusyException,MutationCleanupException,PartialFileCreationException,UnsafeEntryException};
 
     require __DIR__.'/bootstrap.php';
     $root=sys_get_temp_dir().'/componenta-batch-create-'.bin2hex(random_bytes(12));
@@ -116,10 +123,36 @@ namespace {
                     same($before,paths($dir));
                     $batchRenameFailure=$batchObservedParent.'/second';
                     $e=fails(PartialFileCreationException::class,static fn()=>$dir->createFiles([['first','1'],['second','2'],['third','3']]));
-                    same(1,$e->completedFiles);same('work/second',$e->failedPath->value);
+                    same(1,$e->completedFiles);same('work/second',$e->failedPath->value);same(false,$e->failedFilePublished);
                     same('1',$dir->file('first')->read());same(false,$dir->file('second')->exists());same(false,$dir->file('third')->exists());
                     same([],iterator_to_array($fs->stagingNames('work'),false));
                     $batchRenameFailure=null;
+                    // Closing a root barrier after an operation failure must
+                    // preserve both the batch progress and the cleanup error.
+                    foreach ([false,true] as $partial) {
+                        $firstName=$partial?'partial-before':'never-published';
+                        $lastName=$partial?'partial-failed':'never-attempted';
+                        $batchRenameFailure=$batchObservedParent.'/'.($partial?$lastName:$firstName);
+                        $batchLockCloseFailure=$native;
+                        try {
+                            $cleanup=fails(MutationCleanupException::class,static fn()=>$dir->createFiles([[$firstName,'a'],[$lastName,'b']]));
+                        } finally {$batchRenameFailure=null;$batchLockCloseFailure=null;}
+                        same($partial?null:false,$cleanup->committed);
+                        same(true,$cleanup->operationFailure instanceof PartialFileCreationException);
+                        same($partial?1:0,$cleanup->operationFailure->completedFiles);
+                        same(false,$cleanup->operationFailure->failedFilePublished);
+                        same('work/'.($partial?$lastName:$firstName),$cleanup->operationFailure->failedPath->value);
+                        same(true,$cleanup->cleanupFailure instanceof \Componenta\Filesystem\Exception\WriteException);
+                        same($partial,$dir->file($firstName)->exists());
+                        same(false,$dir->file($lastName)->exists());
+                        same([],iterator_to_array($fs->stagingNames('work'),false));
+                    }
+                    $batchLockCloseFailure=$native;
+                    try {
+                        $cleanup=fails(MutationCleanupException::class,static fn()=>$dir->createFiles([['completed-a','a'],['completed-b','b']]));
+                    } finally {$batchLockCloseFailure=null;}
+                    same(true,$cleanup->committed);same(null,$cleanup->operationFailure);
+                    same('a',$dir->file('completed-a')->read());same('b',$dir->file('completed-b')->read());
                     $synced=new WritableLocalFilesystem($native,$factory,publicationMode:FilePublicationMode::Synced,fileMutationLockMode:$mode);
                     $batchSyncFailure=true;
                     $e=fails(PartialFileCreationException::class,static fn()=>$synced->directory('work')->createFiles([['published','p'],['not-attempted','x']]));

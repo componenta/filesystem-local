@@ -20,6 +20,8 @@ final class LocalStagedFile
     private bool $created = false;
     private bool $prepared = false;
     private bool $published = false;
+    /** Whether native publication has been confirmed by a successful rename. */
+    public bool $isPublished { get => $this->published; }
     private bool $finished = false;
 
     public function __construct(private readonly string $target, private readonly FilePublicationMode $publicationMode, ?string $stagingParent = null)
@@ -28,6 +30,23 @@ final class LocalStagedFile
         $this->directory = LocalStaging::pathFor($this->stagingParent . '/data');
         $this->temporary = $this->directory . '/' . LocalStaging::PAYLOAD;
         LocalStaging::create($this->directory);
+    }
+
+    /** Complete a non-deferred attempt while preserving the original failure.
+     * @param iterable<string> $chunks
+     */
+    public function write(iterable $chunks): void
+    {
+        $failure = null;
+        try {
+            $this->prepare($chunks);
+            $this->publish();
+        } catch (\Throwable $e) {
+            $failure = $e;
+            throw $e;
+        } finally {
+            $this->finish($failure);
+        }
     }
 
     /** @param iterable<string> $chunks */
