@@ -181,7 +181,7 @@ namespace {
             same(4095,$stageLength+1+strlen($suffix));
             $longSource=$fs->directory('long-source');
             $copy=$longSource->copyTo(new StoragePath('long-copy'));
-            same('edge',$copy->file($suffix)->read());
+            same('edge',$fs->file('long-copy/'.$suffix)->read());
             $copy->deleteRecursively();
             // The extra byte is legal at both source and final target, but
             // exceeds the private staging path. Reject before creating it.
@@ -190,7 +190,7 @@ namespace {
             fails(InvalidPathException::class,static fn()=>$longSource->copyTo(new StoragePath('long-copy')));
             same($before,$boundaryContainers);
             same(false,$fs->directory('long-copy')->exists());
-            same('edge',$longSource->file($suffix.'z')->read());
+            same('edge',$fs->file('long-source/'.$suffix.'z')->read());
             same([],iterator_to_array($fs->stagingNames(),false));
             $longSource->deleteRecursively();
             removeTree($root);
