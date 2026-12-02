@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\{StoragePath, WriteMode};
+use Componenta\Filesystem\{DirectoryInterface, StoragePath, WriteMode};
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, WriteException};
 use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationBusyException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PreparedWriteBusyException, PublicationSyncException, UnsafeEntryException};
 use Componenta\Stdlib\ResourceStreamWriter;
@@ -203,6 +203,11 @@ final readonly class LocalMutation
     public function recoverStaging(StoragePath $parent, string $name, int $maxEntries): bool
     {
         return $this->locked(fn() => (new LocalStagingRecovery($this->namespace))->recover($parent, $name, $maxEntries));
+    }
+
+    public function importDirectory(DirectoryInterface $source, StoragePath $destination, ?int $maxEntries, ?int $maxBytes): void
+    {
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->import($source, $destination, $maxEntries, $maxBytes), ...$this->treePaths($destination));
     }
 
     public function copyDirectory(StoragePath $source, StoragePath $destination): void

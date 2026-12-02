@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\{CopyableDirectoryInterface, CreatableDirectoryInterface, MovableDirectoryInterface, RecursiveDeletableDirectoryInterface, StoragePath, WritableDirectoryInterface};
+use Componenta\Filesystem\{CopyableDirectoryInterface, CreatableDirectoryInterface, DirectoryInterface, MovableDirectoryInterface, RecursiveDeletableDirectoryInterface, StoragePath, TreeImportableDirectoryInterface, WritableDirectoryInterface};
 
-final class WritableLocalDirectory extends LocalDirectory implements WritableDirectoryInterface, CreatableDirectoryInterface, RecursiveDeletableDirectoryInterface, CopyableDirectoryInterface, MovableDirectoryInterface
+final class WritableLocalDirectory extends LocalDirectory implements TreeImportableDirectoryInterface, WritableDirectoryInterface, CreatableDirectoryInterface, RecursiveDeletableDirectoryInterface, CopyableDirectoryInterface, MovableDirectoryInterface
 {
     public ?self $parent { get => $this->path->parent === null ? null : $this->writable->directory($this->path->parent); }
 
@@ -17,6 +17,13 @@ final class WritableLocalDirectory extends LocalDirectory implements WritableDir
     }
     public function file(string $name): WritableLocalFile { return $this->writable->file($this->path->join($name)); }
     public function directory(string $name): self { return $this->writable->directory($this->path->join($name)); }
+    public function importFrom(DirectoryInterface $source, ?int $maxEntries = null, ?int $maxBytes = null): void
+    {
+        if ($source instanceof LocalDirectory && $this->overlapsStorage($source)) {
+            throw new \Componenta\Filesystem\Exception\InvalidOperationException('Portable directory import requires disjoint local storage roots.');
+        }
+        $this->mutation->importDirectory($source, $this->path, $maxEntries, $maxBytes);
+    }
     public function create(bool $recursive = false): void { $this->mutation->createDirectory($this->path, $recursive); }
     public function delete(): void { $this->mutation->delete($this->path, true); }
     public function deleteRecursively(): void { $this->mutation->deleteRecursively($this->path); }

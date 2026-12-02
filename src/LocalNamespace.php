@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\{FileMetadata, StoragePath};
+use Componenta\Filesystem\{DirectoryMetadata, FileMetadata, StoragePath};
 use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, UnsafeEntryException};
 
@@ -368,6 +368,15 @@ final class LocalNamespace
             }
         }
         if ($cleanup !== null) throw new MutationCleanupException($committed, $failure, $cleanup);
+    }
+
+    public function directoryMetadata(StoragePath $path): DirectoryMetadata
+    {
+        [, $stat] = $this->requireEntry($path, true);
+        return new DirectoryMetadata(
+            modifiedAt: new \DateTimeImmutable('@' . $stat['mtime']),
+            accessedAt: new \DateTimeImmutable('@' . $stat['atime']),
+        );
     }
 
     public function fileMetadata(StoragePath $path): FileMetadata

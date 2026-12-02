@@ -32,7 +32,7 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
 
-- `componenta/filesystem`: `3f8a90bb06d97fa15158f31df285050fefb3b5d8`
+- `componenta/filesystem`: `618a59c1f751de7e773af7884c2a4f083e96acdd`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
 - `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 
@@ -147,4 +147,16 @@ This mode protects each requested logical path exclusively and its proper ancest
 
 `WritableLocalFile` implements the core `ConditionalStreamWritableFileInterface`; `writeStreamWithMode` uses the ordinary locked write protocol. Use `FileTransfer::copy($source, $destination)` to transfer contents without overwrite between Local, Memory, and other capable adapters. An explicit `Replace` or `Upsert` can be requested for copy. `FileTransfer::move` copies with Create and deletes only after copy and source-stream cleanup succeed. This is not a transaction; callers must provide exclusive control of both endpoints and choose sufficient destination durability. Use same-storage `moveTo` for native rename semantics. Cross-storage transfer does not preserve metadata.
 
-The cross-adapter test requires the pinned Memory development fixture (`1cd62493929369fb5eeb984638224e72f37010b7`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.
+The cross-adapter test requires the pinned Memory development fixture (`060e52de56069ad6c177d5ee1c8e199b6ec5fef9`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.
+
+## Cross-storage directory trees
+
+```php
+use Componenta\Filesystem\DirectoryTransfer;
+
+DirectoryTransfer::copy($sourceDirectory, $local->directory('products'), maxEntries: 10000, maxBytes: 512 * 1024 * 1024);
+```
+
+The writable Local directory implements `TreeImportableDirectoryInterface`. It validates the rebased tree and stages all directories and file bytes before atomic create-only publication. The per-call entry budget is capped by the storage's configured `maxTreeEntries`; the byte budget counts the actual cumulative file bytes. All three coordination modes are supported. Same or nested canonical Local storage roots are rejected for portable tree import; use native same-storage operations instead. See [the tree import contract](docs/mutations.md#portable-directory-tree-import).
+
+Read-only and writable directory handles implement `DirectoryMetadataProviderInterface`. Directory timestamps use verified native mtime/atime in UTC at second resolution. Creation time remains unknown; directory stat size is not exposed as a portable content size.

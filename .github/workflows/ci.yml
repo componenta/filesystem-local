@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: componenta/filesystem
-          ref: 3f8a90bb06d97fa15158f31df285050fefb3b5d8
+          ref: 618a59c1f751de7e773af7884c2a4f083e96acdd
           path: .ci/filesystem
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: componenta/filesystem-memory
-          ref: 1cd62493929369fb5eeb984638224e72f37010b7
+          ref: 060e52de56069ad6c177d5ee1c8e199b6ec5fef9
           path: .ci/filesystem-memory
           persist-credentials: false
       - uses: shivammathur/setup-php@v2

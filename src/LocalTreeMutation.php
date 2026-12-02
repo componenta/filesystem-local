@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\StoragePath;
-use Componenta\Filesystem\Exception\{EntryAlreadyExistsException, InvalidOperationException, InvalidPathException, ReadException, TraversalLimitExceededException, WriteException};
+use Componenta\Filesystem\{DirectoryInterface, DirectoryTreePlan, FileInterface, StoragePath};
+use Componenta\Filesystem\Exception\{EntryAlreadyExistsException, FilesystemExceptionInterface, InvalidOperationException, InvalidPathException, ReadException, SizeLimitExceededException, TransferStreamCleanupException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationCleanupException, PartialDirectoryDeletionException, UnsafeEntryException};
+use Componenta\Stdlib\{ResourceStreamWriter, StreamReader, StreamReadMode};
+use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
 /** @internal Runs under LocalMutation's exclusive root or subtree protection. */
 final readonly class LocalTreeMutation
@@ -71,10 +73,35 @@ final readonly class LocalTreeMutation
     public function copy(StoragePath $source, StoragePath $destination): void
     {
         [$target, , $plan] = $this->transferPlan($source, $destination);
+        $this->publishTree($target, $plan, strlen($source->value),
+            fn(StoragePath $path, string $native, mixed $output, bool|FileInterface $entry) => $this->copyFile($path, $native, $output));
+    }
+
+    public function import(DirectoryInterface $source, StoragePath $destination, ?int $maxEntries, ?int $maxBytes): void
+    {
+        DirectoryTreePlan::validateLimits($maxEntries, $maxBytes);
+        [$target, $existing] = $this->namespace->target($destination);
+        if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
+        if ($this->maxTreeEntries !== null) $maxEntries = min($maxEntries ?? $this->maxTreeEntries, $this->maxTreeEntries);
+        $plan = DirectoryTreePlan::build($source, $destination, $maxEntries);
+        foreach ($plan as [$path]) $this->namespace->nativePath($path);
+        $remaining = $maxBytes;
+        $this->publishTree($target, $plan, strlen($destination->value),
+            function (StoragePath $path, string $native, mixed $output, bool|FileInterface $entry) use (&$remaining): void {
+                if (!$entry instanceof FileInterface) throw new \LogicException('Expected import file.');
+                $this->copyImportedFile($entry, $native, $output, $remaining);
+            });
+    }
+
+    /**
+     * @param list<array{StoragePath, bool|FileInterface}> $plan
+     * @param callable(StoragePath, string, resource, bool|FileInterface): void $copyFile
+     */
+    private function publishTree(string $target, array $plan, int $prefixLength, callable $copyFile): void
+    {
         $container = LocalStaging::pathFor($target);
         $stage = $container . '/' . LocalStaging::PAYLOAD;
         // Preflight the actual staging paths as well as the final logical paths.
-        $prefixLength = strlen($source->value);
         $stageLength = strlen($stage);
         foreach ($plan as [$path]) {
             if ($stageLength + strlen($path->value) - $prefixLength > 4095) {
@@ -87,9 +114,9 @@ final readonly class LocalTreeMutation
         $published = false;
         $failure = null;
         try {
-            foreach ($plan as [$path, $directory]) {
+            foreach ($plan as [$path, $entry]) {
                 $native = $stage . substr($path->value, $prefixLength);
-                if ($directory) {
+                if ($entry === true) {
                     if (!@mkdir($native, 0700)) throw new WriteException('Cannot create staged directory.');
                     ++$created;
                     if (!@chmod($native, 0700)) throw new WriteException('Cannot set staged directory permissions.');
@@ -97,12 +124,12 @@ final readonly class LocalTreeMutation
                     $output = @fopen($native, 'x+b');
                     if ($output === false) throw new WriteException('Cannot create staged file.');
                     ++$created;
-                    $this->copyFile($path, $native, $output);
+                    $copyFile($path, $native, $output, $entry);
                 }
             }
             if ($this->publicationMode === FilePublicationMode::Synced) {
                 for ($i = $created - 1; $i >= 0; --$i) {
-                    if ($plan[$i][1]) LocalSync::directory($stage . substr($plan[$i][0]->value, $prefixLength), false);
+                    if ($plan[$i][1] === true) LocalSync::directory($stage . substr($plan[$i][0]->value, $prefixLength), false);
                 }
             }
             if (!@rename($stage, $target)) throw new WriteException('Cannot publish staged directory tree.');
@@ -150,15 +177,55 @@ final readonly class LocalTreeMutation
         }
     }
 
-    /** @param list<array{StoragePath, bool}> $plan */
+    /** @param resource $output */
+    private function copyImportedFile(FileInterface $source, string $target, $output, ?int &$remaining): void
+    {
+        $failure = null;
+        try {
+            if (!@chmod($target, 0600)) throw new WriteException('Cannot set staged file permissions.');
+            $input = $source->readStream();
+            $readFailure = null;
+            try {
+                ResourceStreamWriter::writeChunks($output, StreamReader::readChunks($input, maxBytes: $remaining, mode: StreamReadMode::Consume));
+                if (!@fflush($output)) throw new WriteException('Cannot flush imported file.');
+                if ($remaining !== null) {
+                    $stat = fstat($output);
+                    if ($stat === false) throw new WriteException('Cannot inspect staged file size.');
+                    if ($stat['size'] > $remaining) throw new SizeLimitExceededException('Directory import byte budget exceeded.');
+                    $remaining -= $stat['size'];
+                }
+                if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::resource($output, false);
+            } catch (\Throwable $e) {
+                $readFailure = match (true) {
+                    $e instanceof StreamSizeLimitException => new SizeLimitExceededException('Directory import byte budget exceeded.', previous: $e),
+                    $e instanceof StreamExceptionInterface => new ReadException('Cannot read imported file.', previous: $e),
+                    $e instanceof ResourceStreamWriteExceptionInterface => new WriteException('Cannot write imported file.', previous: $e),
+                    $e instanceof FilesystemExceptionInterface => $e,
+                    $e instanceof \RuntimeException => new ReadException('Cannot consume imported file stream.', previous: $e),
+                    default => $e,
+                };
+                throw $readFailure;
+            } finally {
+                try { $input->close(); }
+                catch (\Throwable $cleanup) { throw new TransferStreamCleanupException(false, $readFailure, $cleanup); }
+            }
+        } catch (\Throwable $e) {
+            $failure = $e;
+            throw $e;
+        } finally {
+            LocalSync::close($output, false, $failure);
+        }
+    }
+
+    /** @param list<array{StoragePath, bool|FileInterface}> $plan */
     private static function cleanup(array $plan, int $created, string $stage, int $prefixLength, ?\Throwable $failure): void
     {
         $cleanup = null;
         for ($i = $created - 1; $i >= 0; --$i) {
-            [$path, $directory] = $plan[$i];
+            [$path, $entry] = $plan[$i];
             $native = $stage . substr($path->value, $prefixLength);
             try {
-                if (!($directory ? @rmdir($native) : @unlink($native))) throw new WriteException('Cannot remove staged tree entry.');
+                if (!($entry === true ? @rmdir($native) : @unlink($native))) throw new WriteException('Cannot remove staged tree entry.');
             } catch (\Throwable $e) {
                 $cleanup ??= $e;
             }
