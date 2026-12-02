@@ -32,7 +32,7 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
 
-- `componenta/filesystem`: `0a4d7a3c894f336e27c55a9814d6b4122582ccc7`
+- `componenta/filesystem`: `9e343d28fabafab61a51dd70ae6ad3aea321f93e`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
 - `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 
@@ -185,3 +185,5 @@ Create-only file writes reject a supported occupied target of either kind with `
 `composer coverage` measures executable-line coverage with Xdebug and the pinned Core development fixture in `.ci/filesystem`. CI reports PHP 8.4 line coverage as a downloadable artifact, including per-file uncovered lines; ordinary tests and PHPStan continue on PHP 8.4/8.5. Normally terminating PHP script workers are included, but killed workers and `php -r` invocations cannot supply records through the prepend hook. This is not branch or mutation coverage.
 
 `composer mutate:targeted` runs the selected behavioral mutation manifest using the pinned Core tool. It tests a private copy, verifies the baseline and syntax, and reports survived, invalid and inconclusive mutations separately. This is a targeted regression sensitivity check, not an exhaustive automatic mutation score.
+
+`composer mutate:automatic` followed by `composer mutate:report` runs the shared Core automatic operator audit over all supported operator occurrences in this adapter's `src/`. Tests are not excluded based on coverage. The conservative kill ratio is restricted to the declared operator families and retains inconclusive outcomes; it is not a general MSI. The pinned development fixture includes the mutation tools. The ordinary CI gate still uses the targeted mutation manifest; the automatic audit is exercised on its dedicated audit branch.

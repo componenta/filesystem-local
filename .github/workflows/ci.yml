@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: componenta/filesystem
-          ref: 0a4d7a3c894f336e27c55a9814d6b4122582ccc7
+          ref: 9e343d28fabafab61a51dd70ae6ad3aea321f93e
           path: .ci/filesystem
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -75,5 +75,18 @@ jobs:
         with:
           name: targeted-mutations-8.4
           path: .coverage/mutations.json
+          include-hidden-files: true
+          if-no-files-found: warn
+
+      - name: Audit automatic operator mutations
+        if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/automatic-mutations-')
+        run: |
+          printf '%s\n' 0/4 1/4 2/4 3/4 | xargs -P 4 -I '{}' php .ci/filesystem/tests/Tools/mutation-auto.php . '{}'
+          php .ci/filesystem/tests/Tools/mutation-auto-report.php . 4
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/automatic-mutations-')
+        with:
+          name: automatic-mutations-8.4
+          path: .coverage/automatic-mutations.json
           include-hidden-files: true
           if-no-files-found: warn
