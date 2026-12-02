@@ -26,6 +26,7 @@
             "@php tests/native-admission.php",
             "@php tests/stream-admission.php",
             "@php tests/run.php",
+            "@php tests/deep-listing.php",
             "@php tests/write.php",
             "@php tests/durability.php",
             "@php tests/lock-wait.php",

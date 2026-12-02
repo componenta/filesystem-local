@@ -18,6 +18,8 @@ final class LocalNamespace
     private readonly string $root;
     private readonly int $device;
     private readonly int $inode;
+    private const int MAX_OPEN_CHILD_LISTINGS = 16;
+    private int $activeChildListings = 0;
 
     public function __construct(string $root)
     {
@@ -467,11 +469,33 @@ final class LocalNamespace
         } finally { closedir($handle); }
     }
 
+    /**
+     * Keep shallow listings lazy, but stop retaining descriptors once a deep
+     * DFS (or several interleaved traversals) reaches the per-namespace budget.
+     * Beyond it, snapshot only direct native names, not entry handles or stats.
+     * @return \Generator<int, string>
+     */
+    private function childNames(string $native): \Generator
+    {
+        if ($this->activeChildListings >= self::MAX_OPEN_CHILD_LISTINGS) {
+            $names = iterator_to_array($this->names($native), false);
+            yield from $names;
+            return;
+        }
+
+        ++$this->activeChildListings;
+        try {
+            yield from $this->names($native);
+        } finally {
+            --$this->activeChildListings;
+        }
+    }
+
     /** @return \Generator<int, array{StoragePath, bool}> */
     public function children(StoragePath $path): \Generator
     {
         [$native] = $this->requireEntry($path, true);
-        foreach ($this->names($native) as $name) {
+        foreach ($this->childNames($native) as $name) {
             if (str_starts_with($name, self::STAGING_PREFIX)) continue;
             $child = $path->join($name);
             $entry = $this->lookup($child);
