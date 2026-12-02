@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\{AppendableFileInterface, ConditionalStreamWritableFileInterface, ConditionalWritableFileInterface, CopyableFileInterface, DeletableFileInterface, MovableFileInterface, StoragePath, WriteMode};
+use Componenta\Filesystem\{AppendableFileInterface, ConditionalStreamWritableFileInterface, ConditionalWritableFileInterface, CopyableFileInterface, DeletableFileInterface, MovableFileInterface, StoragePath, TimestampWritableEntryInterface, WriteMode};
 use Componenta\Stdlib\{StreamReader, StreamReadMode};
 use Psr\Http\Message\{StreamFactoryInterface, StreamInterface};
 
-final class WritableLocalFile extends LocalFile implements ConditionalWritableFileInterface, ConditionalStreamWritableFileInterface, AppendableFileInterface, CopyableFileInterface, MovableFileInterface, DeletableFileInterface
+final class WritableLocalFile extends LocalFile implements ConditionalWritableFileInterface, ConditionalStreamWritableFileInterface, AppendableFileInterface, CopyableFileInterface, MovableFileInterface, DeletableFileInterface, TimestampWritableEntryInterface
 {
     public WritableLocalDirectory $parent { get => $this->writable->directory($this->path->parent ?? throw new \LogicException('Unexpected root file.')); }
 
@@ -16,6 +16,11 @@ final class WritableLocalFile extends LocalFile implements ConditionalWritableFi
     public function __construct(private readonly WritableLocalFilesystem $writable, LocalNamespace $namespace, StoragePath $path, StreamFactoryInterface $streams, private readonly LocalMutation $mutation)
     {
         parent::__construct($writable, $namespace, $path, $streams);
+    }
+
+    public function setTimestamps(\DateTimeImmutable $modifiedAt, \DateTimeImmutable $accessedAt): void
+    {
+        $this->mutation->setTimestamps($this->path, false, $modifiedAt, $accessedAt);
     }
 
     public function write(string $content): void { $this->writeWithMode($content, WriteMode::Upsert); }

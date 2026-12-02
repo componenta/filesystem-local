@@ -6,7 +6,7 @@ namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{DirectoryInterface, StoragePath, WriteMode};
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, WriteException};
-use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationBusyException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PreparedWriteBusyException, PublicationSyncException, UnsafeEntryException};
+use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationBusyException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PreparedWriteBusyException, PublicationSyncException, TimestampUpdateException, UnsafeEntryException};
 use Componenta\Stdlib\ResourceStreamWriter;
 
 /** @internal Coordinates mutations through the configured root protocol. */
@@ -53,6 +53,7 @@ final readonly class LocalMutation
                 $failure instanceof PublicationSyncException => $failure->published,
                 $failure instanceof NamespaceSyncException => $failure->completed ? true : null,
                 $failure instanceof PreparedWriteBusyException => false,
+                $failure instanceof TimestampUpdateException => $failure->confirmed ? true : null,
                 default => null,
             };
             LocalNamespace::releaseLocks($locks, $committed, $failure);
@@ -229,6 +230,18 @@ final readonly class LocalMutation
     private function treePaths(StoragePath ...$paths): array
     {
         return $this->fileMutationLockMode === FileMutationLockMode::Hierarchical ? $paths : [];
+    }
+
+    public function setTimestamps(StoragePath $path, bool $directory, \DateTimeImmutable $modifiedAt, \DateTimeImmutable $accessedAt): void
+    {
+        // Copy immutable inputs before lock admission; do not invoke subclass
+        // methods during the mutation. Native PHP touch has second precision.
+        $mtime = \DateTimeImmutable::createFromInterface($modifiedAt)->getTimestamp();
+        $atime = \DateTimeImmutable::createFromInterface($accessedAt)->getTimestamp();
+        $this->locked(
+            fn() => LocalTimestampMutation::apply($this->namespace, $path, $directory, $mtime, $atime, $this->publicationMode),
+            ...($directory ? $this->treePaths($path) : [$path]),
+        );
     }
 
     public function createDirectoryExclusive(StoragePath $path): void

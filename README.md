@@ -32,7 +32,7 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
 
-- `componenta/filesystem`: `3f086a29785f1b179e6d5e35590684a3712774f3`
+- `componenta/filesystem`: `904008ad6eebe3e684aa8275dcc68ffc1460681a`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
 - `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 
@@ -147,7 +147,7 @@ This mode protects each requested logical path exclusively and its proper ancest
 
 `WritableLocalFile` implements the core `ConditionalStreamWritableFileInterface`; `writeStreamWithMode` uses the ordinary locked write protocol. Use `FileTransfer::copy($source, $destination)` to transfer contents without overwrite between Local, Memory, and other capable adapters. An explicit `Replace` or `Upsert` can be requested for copy. `FileTransfer::move` copies with Create and deletes only after copy and source-stream cleanup succeed. This is not a transaction; callers must provide exclusive control of both endpoints and choose sufficient destination durability. Use same-storage `moveTo` for native rename semantics. Cross-storage transfer does not preserve metadata.
 
-The cross-adapter test requires the pinned Memory development fixture (`fee0456a8c447a77a5c2590e35dcd80425ddd215`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.
+The cross-adapter test requires the pinned Memory development fixture (`98e47e71710dee9ed9d8450737dde1d06cda3b31`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.
 
 ## Cross-storage directory trees
 
@@ -175,3 +175,7 @@ try {
 ```
 
 The parent must already exist and be under exclusive application control. `createExclusive()` is supported in all three coordination modes. In Synced mode it synchronizes the created directory and its parent. Temporary resources use ordinary logical names (`tmp-` plus random hexadecimal bytes); they are not internal staging containers. They are visible in normal listings and never removed by staging recovery. `release()` leaves the resource in place; close failures are terminal for the lease. No destructor, TTL or background cleanup is provided. Keep control of the resource's path and ancestors until close/release.
+
+## Explicit timestamp updates
+
+Writable file and directory handles implement `TimestampWritableEntryInterface`. Use `setTimestamps($modifiedAt, $accessedAt)` to set both dates of an existing entry at native whole-second precision, including a directory root. Read-only handles do not expose this capability. The adapter verifies the observed values after native `touch`, so unsupported filesystem date ranges are not silently accepted. In Synced mode a verified read descriptor is acquired before mutation and synchronized afterwards. A `TimestampUpdateException` reports whether the requested seconds were observed before a later verification/synchronization failure. See [timestamp mutation semantics](docs/mutations.md#timestamp-mutation). Native timestamp policies and subsequent reads may change observations.

@@ -15,6 +15,6 @@
         "componenta/filesystem-memory": "^1.0"
     },
     "autoload": {"psr-4": {"Componenta\\Filesystem\\Local\\": "src/"}},
-    "scripts": {"test": ["@php tests/run.php", "@php tests/write.php", "@php tests/durability.php", "@php tests/lock-wait.php", "@php tests/parallel.php", "@php tests/lock-contract.php", "@php tests/tree.php", "@php tests/recovery.php", "@php tests/append.php", "@php tests/namespace-sync.php", "@php tests/tree-budget.php", "@php tests/tree-delete-sync.php", "@php tests/striped-locks.php", "@php tests/striped-lock-contract.php", "@php tests/prepared-write.php", "@php tests/hierarchy.php", "@php tests/hierarchy-contract.php", "@php tests/metadata-transfer.php", "@php tests/tree-transfer.php", "@php tests/temporary.php"]},
+    "scripts": {"test": ["@php tests/run.php", "@php tests/write.php", "@php tests/durability.php", "@php tests/lock-wait.php", "@php tests/parallel.php", "@php tests/lock-contract.php", "@php tests/tree.php", "@php tests/recovery.php", "@php tests/append.php", "@php tests/namespace-sync.php", "@php tests/tree-budget.php", "@php tests/tree-delete-sync.php", "@php tests/striped-locks.php", "@php tests/striped-lock-contract.php", "@php tests/prepared-write.php", "@php tests/hierarchy.php", "@php tests/hierarchy-contract.php", "@php tests/metadata-transfer.php", "@php tests/tree-transfer.php", "@php tests/temporary.php", "@php tests/timestamps.php"]},
     "extra": {"branch-alias": {"dev-main": "1.0.x-dev"}}
 }
