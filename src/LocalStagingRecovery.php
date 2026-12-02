@@ -23,8 +23,8 @@ final readonly class LocalStagingRecovery
         clearstatcache(true, $path);
         $stat = @lstat($path);
         if ($stat === false) {
-            foreach ($this->namespace->names($directory) as $entry) {
-                if ($entry === $name) throw new ReadException('Cannot inspect staging candidate.');
+            if ($this->namespace->containsNativeName($directory, $name)) {
+                throw new ReadException('Cannot inspect staging candidate.');
             }
             return false;
         }

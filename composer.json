@@ -24,6 +24,7 @@
         "test": [
             "@php tests/staging-boundaries.php",
             "@php tests/native-admission.php",
+            "@php tests/enumeration.php",
             "@php tests/stream-admission.php",
             "@php tests/run.php",
             "@php tests/deep-listing.php",

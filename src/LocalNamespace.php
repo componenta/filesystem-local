@@ -457,7 +457,7 @@ final class LocalNamespace
      * No values escape this loop, so one scoped warning handler is sufficient
      * for the complete scan; no per-entry generator or handler churn.
      */
-    private function containsNativeName(string $parent, string $expected): bool
+    public function containsNativeName(string $parent, string $expected): bool
     {
         $handle = @opendir($parent);
         if ($handle === false) throw new ReadException('Unable to enumerate native directory.');

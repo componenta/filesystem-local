@@ -55,15 +55,13 @@ final class LocalFileLocks
         clearstatcache(true, $directory);
         $stat = @lstat($directory);
         if ($stat === false) {
-            foreach ($namespace->names($root) as $entryName) {
-                if ($entryName !== $name) continue;
+            if ($namespace->containsNativeName($root, $name)) {
                 // Another constructor can publish the complete pool between
                 // the first negative stat and enumeration. Recheck once;
                 // never treat a persistently uninspectable entry as absent.
                 clearstatcache(true, $directory);
                 $stat = @lstat($directory);
                 if ($stat === false) throw new UnsafeEntryException('Cannot inspect the file lock pool.');
-                break;
             }
             if ($stat === false) return null;
         }

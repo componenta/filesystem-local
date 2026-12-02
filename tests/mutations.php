@@ -41,4 +41,6 @@ return [
     ['batch-exclusive-admission','src/LocalMutation.php','}, ...$this->treePaths($directory));','}, $directory->join("not-the-parent"));','tests/batch-parallel.php'],
     ['directory-name-buffer-boundary','src/LocalNamespace.php','$this->bufferedDirectoryNames >= $this->maxBufferedDirectoryNames','$this->bufferedDirectoryNames > $this->maxBufferedDirectoryNames','tests/deep-listing.php'],
     ['directory-name-buffer-release','src/LocalNamespace.php','$this->bufferedDirectoryNames -= $reserved;','/* leaked reservation */','tests/deep-listing.php'],
+    ['recovery-absence-verification','src/LocalStagingRecovery.php','if ($this->namespace->containsNativeName($directory, $name)) {','if (false) {','tests/enumeration.php'],
+    ['lock-pool-absence-verification','src/LocalFileLocks.php','if ($namespace->containsNativeName($root, $name)) {','if (false) {','tests/native-admission.php'],
 ];
