@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
-use Componenta\Filesystem\{CopyableDirectoryInterface, CreatableDirectoryInterface, DirectoryInterface, MovableDirectoryInterface, RecursiveDeletableDirectoryInterface, StoragePath, TreeImportableDirectoryInterface, WritableDirectoryInterface};
+use Componenta\Filesystem\{CopyableDirectoryInterface, DirectoryInterface, ExclusiveCreatableDirectoryInterface, MovableDirectoryInterface, RecursiveDeletableDirectoryInterface, StoragePath, TreeImportableDirectoryInterface, WritableDirectoryInterface};
 
-final class WritableLocalDirectory extends LocalDirectory implements TreeImportableDirectoryInterface, WritableDirectoryInterface, CreatableDirectoryInterface, RecursiveDeletableDirectoryInterface, CopyableDirectoryInterface, MovableDirectoryInterface
+final class WritableLocalDirectory extends LocalDirectory implements TreeImportableDirectoryInterface, WritableDirectoryInterface, ExclusiveCreatableDirectoryInterface, RecursiveDeletableDirectoryInterface, CopyableDirectoryInterface, MovableDirectoryInterface
 {
     public ?self $parent { get => $this->path->parent === null ? null : $this->writable->directory($this->path->parent); }
 
@@ -25,6 +25,7 @@ final class WritableLocalDirectory extends LocalDirectory implements TreeImporta
         $this->mutation->importDirectory($source, $this->path, $maxEntries, $maxBytes);
     }
     public function create(bool $recursive = false): void { $this->mutation->createDirectory($this->path, $recursive); }
+    public function createExclusive(): void { $this->mutation->createDirectoryExclusive($this->path); }
     public function delete(): void { $this->mutation->delete($this->path, true); }
     public function deleteRecursively(): void { $this->mutation->deleteRecursively($this->path); }
     public function copyTo(StoragePath $destination): self

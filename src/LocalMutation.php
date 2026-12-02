@@ -231,6 +231,21 @@ final readonly class LocalMutation
         return $this->fileMutationLockMode === FileMutationLockMode::Hierarchical ? $paths : [];
     }
 
+    public function createDirectoryExclusive(StoragePath $path): void
+    {
+        if ($path->isRoot) throw new InvalidOperationException('Cannot exclusively create the storage root.');
+        $this->locked(function () use ($path): void {
+            [$target, $existing] = $this->namespace->target($path);
+            if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
+            if (!@mkdir($target, 0700)) throw new WriteException('Cannot exclusively create local directory.');
+            if ($this->publicationMode === FilePublicationMode::Synced) {
+                $parent = $path->parent ?? throw new \LogicException('Cannot create the storage root.');
+                LocalSync::namespaceDirectory($this->namespace, $path, 1, true);
+                LocalSync::namespaceDirectory($this->namespace, $parent, 1, true);
+            }
+        }, ...$this->treePaths($path));
+    }
+
     public function createDirectory(StoragePath $path, bool $recursive): void
     {
         // Recursive mkdir can create previously missing ancestors. Cover the
