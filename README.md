@@ -32,7 +32,7 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
 
-- `componenta/filesystem`: `787bec4ba15ba0e5f759bc3150e11cb4e2b5d272`
+- `componenta/filesystem`: `1a404132e8f9f7f3aea8c38ccacf67d92f2a7bc1`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
 - `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 

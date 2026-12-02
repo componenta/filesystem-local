@@ -83,7 +83,12 @@ namespace {
                         [SizeLimitExceededException::class,static fn()=>$dir->createFiles([['new','x'],['new2','y']],maxBytes:1)],
                         [EntryNotFoundException::class,static fn()=>$fs->directory('missing')->createFiles([['new','x']])],
                     ] as [$type,$operation]) {
-                        fails($type,$operation);same($before,paths($dir));
+                        try {
+                            fails($type,$operation);
+                        } catch (Throwable $failure) {
+                            throw new RuntimeException('Batch rejection did not match '.$type,previous:$failure);
+                        }
+                        same($before,paths($dir));
                     }
                     symlink($batchObservedParent,$batchObservedParent.'/unsafe');
                     try {
