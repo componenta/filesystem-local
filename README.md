@@ -32,7 +32,7 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
 
-- `componenta/filesystem`: `9e343d28fabafab61a51dd70ae6ad3aea321f93e`
+- `componenta/filesystem`: `d9cad7446597a301579299b76ff5f6ba3a69a6bd`
 - `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
 - `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
 
@@ -147,7 +147,7 @@ This mode protects each requested logical path exclusively and its proper ancest
 
 `WritableLocalFile` implements the core `ConditionalStreamWritableFileInterface`; `writeStreamWithMode` uses the ordinary locked write protocol. Use `FileTransfer::copy($source, $destination)` to transfer contents without overwrite between Local, Memory, and other capable adapters. An explicit `Replace` or `Upsert` can be requested for copy. `FileTransfer::move` copies with Create and deletes only after copy and source-stream cleanup succeed. This is not a transaction; callers must provide exclusive control of both endpoints and choose sufficient destination durability. Use same-storage `moveTo` for native rename semantics. Cross-storage transfer does not preserve metadata.
 
-The cross-adapter test requires the pinned Memory development fixture (`40c374e8264e0b6ff797cf6112b3672be11b9920`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.
+The cross-adapter test requires the pinned Memory development fixture (`6473a8765470ef6ce291dc89b5b01884c09d9c9e`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.
 
 ## Cross-storage directory trees
 

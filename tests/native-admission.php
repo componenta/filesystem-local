@@ -1,0 +1,267 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Filesystem\Local {
+    // All successful syscalls operate on a real private Linux fixture. Only the
+    // selected stat observation or clock is replaced, independently of others.
+    function admissionStat(string $kind,string $path,array|false $actual): array|false
+    {
+        $fault=&$GLOBALS['admissionFault'];
+        if($fault===null||$fault['kind']!==$kind||$fault['path']!==$path)return $actual;
+        ++$fault['calls'];
+        if($fault['nth']!==null&&$fault['nth']!==$fault['calls'])return $actual;
+        if($actual===false)throw new \RuntimeException('Expected an existing native fixture.');
+        ++$fault['applied'];
+        return ($fault['change'])($actual);
+    }
+
+    function lstat(string $filename): array|false
+    {
+        return admissionStat('lstat',$filename,\lstat($filename));
+    }
+
+    function fstat($handle): array|false
+    {
+        return admissionStat('fstat',stream_get_meta_data($handle)['uri'],\fstat($handle));
+    }
+
+    function fopen(string $filename,string $mode,bool $use_include_path=false,$context=null)
+    {
+        $handle=$context===null?\fopen($filename,$mode,$use_include_path):\fopen($filename,$mode,$use_include_path,$context);
+        if(is_resource($handle)&&($GLOBALS['admissionTrack']??false))$GLOBALS['admissionHandles'][]=$handle;
+        return $handle;
+    }
+
+    function touch(string $filename,?int $mtime=null,?int $atime=null): bool
+    {
+        ++$GLOBALS['admissionTouches'];
+        return \touch($filename,$mtime,$atime);
+    }
+
+    function hrtime(bool $asNumber=false): array|int|float|false
+    {
+        if($asNumber&&array_key_exists('admissionTime',$GLOBALS))return $GLOBALS['admissionTime'];
+        return \hrtime($asNumber);
+    }
+
+    function usleep(int $microseconds): void
+    {
+        if(isset($GLOBALS['admissionTime'])){
+            $GLOBALS['admissionSleeps'][]=$microseconds;
+            $GLOBALS['admissionTime']+=$microseconds*1000;
+            return;
+        }
+        \usleep($microseconds);
+    }
+
+    function flock($handle,int $operation,&$wouldBlock=null): bool
+    {
+        if(($GLOBALS['admissionExpire']??false)&&stream_get_meta_data($handle)['uri']===$GLOBALS['admissionRoot']){
+            $GLOBALS['admissionTime']=1_000_000;$wouldBlock=1;
+            return false;
+        }
+        return \flock($handle,$operation,$wouldBlock);
+    }
+
+    function function_exists(string $function): bool
+    {
+        if($function==='fsync'&&($GLOBALS['admissionNoSync']??false))return false;
+        return \function_exists($function);
+    }
+}
+
+namespace {
+    use Componenta\Filesystem\{StoragePath,DirectoryTransfer};
+    use Componenta\Filesystem\Exception\{InvalidPathException,InvalidOperationException,EntryAlreadyExistsException,ReadException,WriteException};
+    use Componenta\Filesystem\Local\{LocalFilesystem,WritableLocalFilesystem,LocalNamespace,LocalFileLocks,LocalStaging,FileMutationLockMode,FilePublicationMode};
+    use Componenta\Filesystem\Local\Exception\{MutationBusyException,UnsafeEntryException,TimestampUpdateException};
+    use Componenta\Filesystem\Memory\MemoryFilesystem;
+
+    require __DIR__.'/bootstrap.php';
+    $admissionFault=null;$admissionTrack=false;$admissionHandles=[];$admissionTouches=0;
+    $base=sys_get_temp_dir().'/componenta-native-admission-'.bin2hex(random_bytes(12));
+    mkdir($base,0700);
+
+    // Check exception class explicitly. A warning, TypeError or unrelated
+    // failure is not an acceptable substitute for a domain rejection.
+    function rejects(string $type,callable $call): Throwable
+    {
+        try{$call();}catch(Throwable $error){
+            same(true,$error instanceof $type,'Expected '.$type.', got '.$error::class.': '.$error->getMessage());
+            return $error;
+        }
+        throw new RuntimeException('Expected '.$type);
+    }
+
+    function statFault(string $kind,string $path,callable $change,callable $operation,string $type,?int $nth=null): Throwable
+    {
+        $GLOBALS['admissionFault']=['kind'=>$kind,'path'=>$path,'change'=>$change,'nth'=>$nth,'calls'=>0,'applied'=>0];
+        $GLOBALS['admissionTrack']=true;$GLOBALS['admissionHandles']=[];
+        try{
+            $error=rejects($type,$operation);
+            same(true,$GLOBALS['admissionFault']['applied']>0,'Selected stat fault must actually execute.');
+            foreach($GLOBALS['admissionHandles'] as $handle)same(false,is_resource($handle),'Native descriptor leaked after admission failure.');
+            return $error;
+        }finally{
+            foreach($GLOBALS['admissionHandles'] as $handle)if(is_resource($handle))fclose($handle);
+            $GLOBALS['admissionHandles']=[];$GLOBALS['admissionTrack']=false;$GLOBALS['admissionFault']=null;
+        }
+    }
+
+    function changedField(string $field,int $value): Closure
+    {
+        return static function(array $stat)use($field,$value):array{$stat[$field]=$value;return $stat;};
+    }
+
+    function incrementedField(string $field): Closure
+    {
+        return static function(array $stat)use($field):array{++$stat[$field];return $stat;};
+    }
+
+    function logicalLength(int $length): StoragePath
+    {
+        return new StoragePath(str_repeat('a/',intdiv($length-1,2)).str_repeat('a',$length%2===0?2:1));
+    }
+
+    try{
+        foreach($factories as $factory){
+            $root=$base.'/root';mkdir($root,0700);$admissionRoot=$root;
+            mkdir($root.'/d',0700);file_put_contents($root.'/f','original');file_put_contents($root.'/d/f','nested');
+            $native=$root.'/f';
+            foreach(['relative',$root."\0tail",'/', $base.'/absent',$native] as $invalid){
+                rejects(InvalidPathException::class,static fn()=>new LocalFilesystem($invalid,$factory));
+            }
+            $fs=new LocalFilesystem($root,$factory);$ns=new LocalNamespace($root);
+            same(null,$fs->root->parent);same('',$fs->directory('d')->parent->path->value);
+            same('d',$fs->file('d/f')->parent->path->value);
+            same($root.'/'.str_repeat('x',255),$ns->nativePath(new StoragePath(str_repeat('x',255))));
+            rejects(InvalidPathException::class,static fn()=>$ns->nativePath(new StoragePath(str_repeat('x',256))));
+            $length=4095-strlen($root)-1;
+            same(4095,strlen($ns->nativePath(logicalLength($length))));
+            rejects(InvalidPathException::class,static fn()=>$ns->nativePath(logicalLength($length+1)));
+            $stagingParentLength=4095-1-strlen(LocalStaging::PREFIX)-32-1-strlen(LocalStaging::MARKER);
+            $longParent='/'.logicalLength($stagingParentLength-1)->value;
+            same(4095,strlen(LocalStaging::pathFor($longParent.'/x').'/'.LocalStaging::MARKER));
+            rejects(InvalidPathException::class,static fn()=>LocalStaging::pathFor($longParent.'a/x'));
+
+            statFault('lstat',$root,static fn(array $s):bool=>false,static fn()=>new LocalNamespace($root),InvalidPathException::class);
+            statFault('lstat',$root,changedField('mode',0100600),static fn()=>$fs->root->exists(),UnsafeEntryException::class);
+            statFault('lstat',$root,incrementedField('dev'),static fn()=>$fs->root->exists(),UnsafeEntryException::class);
+            statFault('lstat',$root,incrementedField('ino'),static fn()=>$fs->root->exists(),UnsafeEntryException::class);
+            statFault('lstat',$root,static fn(array $s):bool=>false,static fn()=>$fs->root->exists(),UnsafeEntryException::class);
+            statFault('lstat',$native,incrementedField('dev'),static fn()=>$fs->file('f')->metadata(),UnsafeEntryException::class);
+
+            // Read/append descriptor validation: each condition fails alone.
+            foreach(['open','openAppend'] as $method){
+                $op=static fn()=>$ns->{$method}(new StoragePath('f'));
+                foreach([static fn(array $s):bool=>false,changedField('mode',0040700),changedField('nlink',2)] as $change){
+                    statFault('fstat',$native,$change,$op,UnsafeEntryException::class);
+                }
+                statFault('lstat',$native,incrementedField('ino'),$op,UnsafeEntryException::class,1);
+                statFault('lstat',$native,incrementedField('ino'),$op,UnsafeEntryException::class,2);
+            }
+            same('original',file_get_contents($native));
+
+            // Validate public and internal lock budgets at exact boundaries.
+            $max=intdiv(PHP_INT_MAX,1000000);
+            $maxFs=new WritableLocalFilesystem($root,$factory,lockWaitMilliseconds:$max);
+            same($max,$maxFs->lockWaitMilliseconds);
+            foreach(['lock','lockTopologyShared'] as $method){
+                $call=static fn(int $wait)=>$method==='lock'?$ns->lock($wait):$ns->lockTopologyShared($wait,FileMutationLockMode::PerDirectory);
+                rejects(InvalidArgumentException::class,static fn()=>$call(-1));
+                rejects(InvalidArgumentException::class,static fn()=>$call($max+1));
+                LocalNamespace::releaseLocks($call($max),true,null);
+                $admissionTime=false;
+                try{
+                    LocalNamespace::releaseLocks($call(0),true,null);
+                    rejects(WriteException::class,static fn()=>$call(1));
+                }finally{unset($admissionTime);}
+            }
+            $admissionTime=0;$admissionSleeps=[];$admissionExpire=true;
+            try{
+                rejects(MutationBusyException::class,static fn()=>$ns->lock(1));
+                same([],$admissionSleeps,'An expired budget must not perform another sleep.');
+            }finally{unset($admissionTime,$admissionExpire);}
+            $admissionNoSync=true;
+            try{
+                new WritableLocalFilesystem($root,$factory);
+                rejects(InvalidArgumentException::class,static fn()=>new WritableLocalFilesystem($root,$factory,publicationMode:FilePublicationMode::Synced));
+            }finally{unset($admissionNoSync);}
+
+            // Native lock identity checks before and after the real flock.
+            $lock=static fn()=>$ns->lock();
+            statFault('fstat',$root,static fn(array $s):bool=>false,$lock,UnsafeEntryException::class);
+            statFault('fstat',$root,incrementedField('ino'),$lock,UnsafeEntryException::class);
+            statFault('fstat',$root,changedField('mode',0100600),$lock,UnsafeEntryException::class);
+            statFault('lstat',$root,incrementedField('ino'),$lock,UnsafeEntryException::class,2);
+            LocalNamespace::releaseLocks($ns->lock(),true,null);
+
+            // Direct pool inspection isolates its pre-open checks from the
+            // descriptor checks. Device and owner mismatches are synthesized.
+            $striped=new WritableLocalFilesystem($root,$factory,fileMutationLockMode:FileMutationLockMode::Striped);
+            $poolPath=$root.'/'.LocalFileLocks::NAME;
+            $device=stat($root)['dev'];
+            $inspect=static fn()=>LocalFileLocks::inspect($ns,$root,$device);
+            $pool=$inspect();same($poolPath,$pool[0]);
+            rejects(UnsafeEntryException::class,static fn()=>LocalFileLocks::inspect($ns,$root,$device+1));
+            statFault('lstat',$poolPath,changedField('mode',0040755),$inspect,UnsafeEntryException::class);
+            statFault('lstat',$poolPath,static fn(array $s):bool=>false,$inspect,UnsafeEntryException::class);
+            $slot=LocalFileLocks::stripe(new StoragePath('d/f'));
+            $slotPath=$poolPath.'/'.$slot;
+            $entry=static fn()=>LocalFileLocks::entry($pool,$slot);
+            foreach([static fn(array $s):bool=>false,incrementedField('dev'),incrementedField('uid'),changedField('mode',0100644),changedField('nlink',2),changedField('size',1)] as $change){
+                statFault('lstat',$slotPath,$change,$entry,UnsafeEntryException::class);
+            }
+            $stripeLock=static fn()=>$ns->lock(0,[new StoragePath('d/f')],FileMutationLockMode::Striped);
+            foreach([changedField('mode',0100644),changedField('nlink',2),changedField('size',1),incrementedField('uid')] as $change){
+                statFault('fstat',$slotPath,$change,$stripeLock,UnsafeEntryException::class);
+                statFault('lstat',$slotPath,$change,$stripeLock,UnsafeEntryException::class,2);
+            }
+            statFault('lstat',$slotPath,static fn(array $s):bool=>false,$stripeLock,UnsafeEntryException::class,2);
+            LocalNamespace::releaseLocks($stripeLock(),true,null);
+            same('nested',$striped->file('d/f')->read());
+
+            // Recovery validates the marker's kind independently of its
+            // length/content, and rejects wrong-device/wrong-owner payloads.
+            $staging=LocalStaging::pathFor($native);LocalStaging::create($staging);
+            $name=basename($staging);$marker=$staging.'/'.LocalStaging::MARKER;
+            $payload=$staging.'/'.LocalStaging::PAYLOAD;
+            file_put_contents($payload,'recoverable');chmod($payload,0600);
+            $recover=static fn()=>$striped->recoverStaging('',$name,1);
+            statFault('lstat',$marker,changedField('mode',0040700),$recover,UnsafeEntryException::class);
+            statFault('lstat',$payload,incrementedField('dev'),$recover,UnsafeEntryException::class);
+            statFault('lstat',$payload,incrementedField('uid'),$recover,UnsafeEntryException::class);
+            same('recoverable',file_get_contents($payload));same(true,is_file($marker));
+            same(true,$recover());same(false,is_dir($staging));
+
+            // Synced timestamp changes must not reach touch on a failed
+            // descriptor check, and may not alter a different native entry.
+            $synced=new WritableLocalFilesystem($root,$factory,publicationMode:FilePublicationMode::Synced);
+            $time=new DateTimeImmutable('@1700000000');
+            $update=static fn()=>$synced->file('f')->setTimestamps($time,$time);
+            $admissionTouches=0;
+            foreach([static fn(array $s):bool=>false,changedField('nlink',2),incrementedField('dev'),incrementedField('ino'),changedField('mode',0040700)] as $change){
+                statFault('fstat',$native,$change,$update,UnsafeEntryException::class);
+            }
+            statFault('lstat',$native,incrementedField('ino'),$update,UnsafeEntryException::class,2);
+            same(0,$admissionTouches);
+            $update();same(1,$admissionTouches);
+            same(1700000000,$synced->file('f')->metadata()->modifiedAt->getTimestamp());
+            same('original',file_get_contents($native));
+
+            // The configured tree budget also caps portable imports.
+            $memory=new MemoryFilesystem($factory);$memory->directory('source')->create();
+            $memory->file('source/f')->write('payload');
+            $limited=new WritableLocalFilesystem($root,$factory,maxTreeEntries:1);
+            rejects(\Componenta\Filesystem\Exception\TraversalLimitExceededException::class,static fn()=>DirectoryTransfer::copy($memory->directory('source'),$limited->directory('imported'),100));
+            same(false,$limited->directory('imported')->exists());
+            same([],iterator_to_array($limited->stagingNames(),false));
+            removeTree($root);
+        }
+        printf("PASS independent native admission contracts: %d checks (%d stream factory variants)\n",$checks,count($factories));
+    }finally{
+        $admissionFault=null;unset($admissionTime,$admissionExpire,$admissionNoSync);
+        removeTree($base);
+    }
+}

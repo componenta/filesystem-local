@@ -22,6 +22,8 @@
     },
     "scripts": {
         "test": [
+            "@php tests/native-admission.php",
+            "@php tests/stream-admission.php",
             "@php tests/run.php",
             "@php tests/write.php",
             "@php tests/durability.php",
