@@ -117,3 +117,5 @@ Conditional file creation checks for a supported occupied target before enforcin
 ## Read resource cleanup
 
 If native read-descriptor verification fails, the adapter attempts to close the descriptor once, checks the return value, and retains both errors if cleanup also fails. When a PSR-17 factory or resulting wrapper fails validation, the adapter attempts wrapper cleanup and then, if the original descriptor remains open, one native fallback close. `ReadCleanupException::$readFailure` preserves the primary failure; its previous exception is the first cleanup failure. If both wrapper and native fallback fail, `$nativeCloseFailure` retains the additional failure. A false native fclose result is not treated as success. These contracts concern adapter-owned cleanup; callers still own successfully returned streams.
+
+The adapter-specific `Local\Exception\ReadCleanupException` now specializes the common `Exception\ReadCleanupException` from Core. Existing catches of the Local type and its additional `nativeCloseFailure` remain valid; portable code may catch the common type for either Memory or Local.

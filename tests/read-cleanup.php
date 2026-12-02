@@ -79,6 +79,7 @@ namespace {
             same(true,$error->readFailure instanceof ReadException);
             same('wrapper close failure',$error->getPrevious()->getMessage());
             same('native close failure',$error->nativeCloseFailure->getMessage());
+            same(true,$error instanceof \Componenta\Filesystem\Exception\ReadCleanupException);
             same(1,$readCloseCalls);same(false,is_resource($faulty->resource));
             $readCloseMode='normal';$readCloseCalls=0;
             $error=fails(ReadCleanupException::class,static fn()=>$file->readStream());
