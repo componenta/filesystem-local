@@ -131,14 +131,36 @@ final class LocalNamespace
         return $now;
     }
 
+    /** Provision a permanent, bounded pool. Only the first constructor needs exclusive root admission. */
+    public function initializeFileLocks(int $waitMilliseconds): void
+    {
+        $this->rootStat();
+        if (LocalFileLocks::inspect($this, $this->root, $this->device) !== null) return;
+        $locks = $this->lock($waitMilliseconds);
+        $failure = null;
+        $completed = false;
+        try {
+            if (LocalFileLocks::inspect($this, $this->root, $this->device) === null) {
+                LocalFileLocks::create($this->root);
+            }
+            $completed = true;
+        } catch (\Throwable $e) {
+            $failure = $e;
+            throw $e;
+        } finally {
+            self::releaseLocks($locks, $completed ? true : ($failure instanceof MutationCleanupException ? $failure->committed : null), $failure);
+        }
+    }
+
     /**
      * An empty path set requests the exclusive topology barrier. File mutations
-     * share the root barrier and exclusively lock their existing direct parents,
+     * share the root barrier and lock their existing direct parents (exclusive
+     * in the default mode, shared plus exclusive stripes in Striped mode),
      * except when a direct parent is the root itself (exclusive root fallback).
      * @param list<StoragePath> $filePaths
      * @return list<resource>
      */
-    public function lock(int $waitMilliseconds = 0, array $filePaths = []): array
+    public function lock(int $waitMilliseconds = 0, array $filePaths = [], FileMutationLockMode $fileMode = FileMutationLockMode::PerDirectory): array
     {
         if ($waitMilliseconds < 0 || $waitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
@@ -158,7 +180,7 @@ final class LocalNamespace
         $locks = [];
         try {
             $root = $this->rootStat();
-            $this->lockDirectory($this->root, $root, $exclusive ? LOCK_EX : LOCK_SH, $started, $budget, $locks);
+            $this->lockNative($this->root, $root, $exclusive ? LOCK_EX : LOCK_SH, $started, $budget, $locks);
             $this->rootStat();
             if ($exclusive) return $locks;
 
@@ -176,8 +198,22 @@ final class LocalNamespace
                 $directories[$entry[1]['ino']] = $entry;
             }
             uksort($directories, static fn(int $a, int $b): int => $a <=> $b);
+            $striped = $fileMode === FileMutationLockMode::Striped;
             foreach ($directories as [$native, $stat]) {
-                $this->lockDirectory($native, $stat, LOCK_EX, $started, $budget, $locks);
+                $this->lockNative($native, $stat, $striped ? LOCK_SH : LOCK_EX, $started, $budget, $locks);
+            }
+            if ($striped) {
+                $pool = LocalFileLocks::inspect($this, $this->root, $this->device)
+                    ?? throw new UnsafeEntryException('Initialized file lock pool is missing.');
+                // Equal stripe names imply the same inode. Use an invariant
+                // ordering independent of the source/destination order.
+                $slots = [];
+                foreach ($filePaths as $path) $slots[LocalFileLocks::stripe($path)] = true;
+                ksort($slots, SORT_STRING);
+                foreach ($slots as $slot => $_) {
+                    [$native, $stat] = LocalFileLocks::entry($pool, $slot);
+                    $this->lockNative($native, $stat, LOCK_EX, $started, $budget, $locks, true);
+                }
             }
             $this->rootStat();
             return $locks;
@@ -191,20 +227,20 @@ final class LocalNamespace
      * @param array<string|int, int> $before
      * @param list<resource> $locks
      */
-    private function lockDirectory(string $native, array $before, int $mode, ?int $started, int $budget, array &$locks): void
+    private function lockNative(string $native, array $before, int $mode, ?int $started, int $budget, array &$locks, bool $stripe = false): void
     {
         $handle = @fopen($native, 'rb');
-        if ($handle === false) throw new WriteException('Cannot open directory for mutation coordination.');
+        if ($handle === false) throw new WriteException('Cannot open mutation lock resource.');
         // Register immediately, even if descriptor validation or acquisition fails.
         $locks[] = $handle;
         $actual = fstat($handle);
-        if ($actual === false || !self::sameEntry($before, $actual) || self::kind($actual) !== self::DIRECTORY) {
-            throw new UnsafeEntryException('Directory identity changed during lock acquisition.');
+        if ($actual === false || !self::matchesLock($before, $actual, $stripe)) {
+            throw new UnsafeEntryException('Lock resource identity changed during acquisition.');
         }
         while (true) {
             $wouldBlock = 0;
             if (@flock($handle, $mode | LOCK_NB, $wouldBlock)) break;
-            if ($wouldBlock !== 1) throw new WriteException('Cannot acquire directory mutation lock.');
+            if ($wouldBlock !== 1) throw new WriteException('Cannot acquire mutation lock.');
             if ($started === null) throw new MutationBusyException('Another local mutation owns a conflicting lock.');
             $remaining = $budget - (self::monotonicNanoseconds() - $started);
             if ($remaining <= 0) throw new MutationBusyException('Local mutation lock wait expired.');
@@ -215,9 +251,18 @@ final class LocalNamespace
         }
         clearstatcache(true, $native);
         $after = @lstat($native);
-        if ($after === false || self::kind($after) !== self::DIRECTORY || !self::sameEntry($actual, $after)) {
-            throw new UnsafeEntryException('Directory identity changed while acquiring lock.');
+        if ($after === false || !self::matchesLock($actual, $after, $stripe)) {
+            throw new UnsafeEntryException('Lock resource identity changed while acquiring lock.');
         }
+    }
+
+    /** @param array<string|int, int> $before @param array<string|int, int> $after */
+    private static function matchesLock(array $before, array $after, bool $stripe): bool
+    {
+        if (!self::sameEntry($before, $after)) return false;
+        if (!$stripe) return self::kind($after) === self::DIRECTORY;
+        return ($after['mode'] & 0177777) === 0100600 && $after['nlink'] === 1
+            && $after['size'] === 0 && $after['uid'] === $before['uid'];
     }
 
     /** @param list<resource> $locks */
@@ -226,7 +271,7 @@ final class LocalNamespace
         $cleanup = null;
         foreach (array_reverse($locks) as $lock) {
             try {
-                if (!@fclose($lock)) throw new WriteException('Cannot close directory mutation lock.');
+                if (!@fclose($lock)) throw new WriteException('Cannot close mutation lock.');
             } catch (\Throwable $error) {
                 // Never skip the remaining locks, including the root barrier.
                 $cleanup ??= $error;

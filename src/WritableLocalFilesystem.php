@@ -19,6 +19,7 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         public readonly int $lockWaitMilliseconds = 0,
         public readonly ?int $maxTreeEntries = null,
         public readonly TreeDeletionSyncMode $treeDeletionSyncMode = TreeDeletionSyncMode::PerEntry,
+        public readonly FileMutationLockMode $fileMutationLockMode = FileMutationLockMode::PerDirectory,
     ) {
         if ($lockWaitMilliseconds < 0 || $lockWaitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
@@ -30,14 +31,19 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
             throw new \InvalidArgumentException('Native fsync is unavailable.');
         }
         parent::__construct($root, $streams);
-        $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds, $maxTreeEntries, $treeDeletionSyncMode);
+        if ($fileMutationLockMode === FileMutationLockMode::Striped) {
+            $this->namespace->initializeFileLocks($lockWaitMilliseconds);
+        }
+        $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds, $maxTreeEntries, $treeDeletionSyncMode, $fileMutationLockMode);
     }
 
     /** @return iterable<string> Reserved names in one directory, including active and unverified entries. */
     public function stagingNames(StoragePath|string $parent = ''): iterable
     {
-        [$native] = $this->namespace->requireEntry(is_string($parent) ? new StoragePath($parent) : $parent, true);
+        $path = is_string($parent) ? new StoragePath($parent) : $parent;
+        [$native] = $this->namespace->requireEntry($path, true);
         foreach ($this->namespace->names($native) as $name) {
+            if ($path->isRoot && $name === LocalFileLocks::NAME) continue;
             if (str_starts_with($name, LocalNamespace::STAGING_PREFIX)) yield $name;
         }
     }

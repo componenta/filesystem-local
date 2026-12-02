@@ -54,7 +54,7 @@ $file->writeWithMode('content', WriteMode::Create);
 $file->append("\nmore");
 ```
 
-`LocalFilesystem` remains read-only. `WritableLocalFilesystem` adds upsert, conditional create/replace, stream writes, append, same-storage file copy/move and deletion, explicit directory creation, empty-directory deletion, recursive deletion, and same-storage directory copy/move. File handles remain immutable; copy and move return destination handles. Parent directories must exist unless explicitly created. Optional `publicationMode: FilePublicationMode::Synced` requests file and directory synchronization for staged publications and ordinary namespace mutations (create, move, delete); `lockWaitMilliseconds` enables bounded waiting for the mutation lock set (default 0, fail-fast). File mutations in different direct parent directories may run in parallel; directory mutations and direct children of the root still use an exclusive root barrier. No persistent lock files are needed. Neither option removes the trusted namespace or cooperating-writer requirements. See [mutation semantics](docs/mutations.md) before deploying writable storage. Directory copy publishes a complete staged tree atomically; recursive deletion can report partial progress. Cross-storage transfer, Windows support and application integration are not implemented. No release has been published.
+`LocalFilesystem` remains read-only. `WritableLocalFilesystem` adds upsert, conditional create/replace, stream writes, append, same-storage file copy/move and deletion, explicit directory creation, empty-directory deletion, recursive deletion, and same-storage directory copy/move. File handles remain immutable; copy and move return destination handles. Parent directories must exist unless explicitly created. Optional `publicationMode: FilePublicationMode::Synced` requests file and directory synchronization for staged publications and ordinary namespace mutations (create, move, delete); `lockWaitMilliseconds` enables bounded waiting for the mutation lock set (default 0, fail-fast). File mutations in different direct parent directories may run in parallel; directory mutations and direct children of the root still use an exclusive root barrier. The default locking mode needs no persistent lock files. Neither option removes the trusted namespace or cooperating-writer requirements. See [mutation semantics](docs/mutations.md) before deploying writable storage. Directory copy publishes a complete staged tree atomically; recursive deletion can report partial progress. Cross-storage transfer, Windows support and application integration are not implemented. No release has been published.
 
 ## Recovering interrupted staging operations
 
@@ -94,3 +94,18 @@ $storage = new WritableLocalFilesystem(
 ```
 
 The optional tree-entry budget includes the source directory and descendants, and refuses oversized operations before mutation. The default is unlimited. `PerParent` is an opt-in synchronization policy for recursive deletion; it reduces sync calls but enlarges the crash window to a group of siblings. The default `PerEntry` policy remains unchanged. See [mutation semantics](docs/mutations.md). The tree-copy benchmark can be run with `php benchmarks/tree-copy.php 10000` after installing the development fixture.
+
+## Concurrent file mutations within one directory
+
+```php
+use Componenta\Filesystem\Local\{FileMutationLockMode, WritableLocalFilesystem};
+
+$storage = new WritableLocalFilesystem(
+    $root,
+    $streamFactory,
+    lockWaitMilliseconds: 500,
+    fileMutationLockMode: FileMutationLockMode::Striped,
+);
+```
+
+`PerDirectory` remains the default. The opt-in `Striped` mode uses a fixed private pool of 256 stable lock files plus a protocol marker. It permits independent file mutations in one directory and safely coordinates with per-directory writers. Colliding paths serialize. Root-level and directory mutations still require exclusive root admission. Do not remove the reserved lock pool while writers can access the storage. The first striped constructor provisions it under the root lock; subsequent constructors reuse it. See [the locking protocol and deployment constraints](docs/mutations.md#striped-file-mutation-locks).

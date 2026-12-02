@@ -3,10 +3,10 @@
 declare(strict_types=1);
 
 use Componenta\Filesystem\Local\Tests\NativeStream;
-use Componenta\Filesystem\Local\WritableLocalFilesystem;
+use Componenta\Filesystem\Local\{FileMutationLockMode, WritableLocalFilesystem};
 
 require __DIR__.'/bootstrap.php';
-$storage = new WritableLocalFilesystem($argv[1], $factories[0]);
+$storage = new WritableLocalFilesystem($argv[1], $factories[0], fileMutationLockMode: ($argv[3] ?? '') === 'striped' ? FileMutationLockMode::Striped : FileMutationLockMode::PerDirectory);
 $resource = fopen('php://temp', 'w+b');
 fwrite($resource, 'new content');
 rewind($resource);

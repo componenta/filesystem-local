@@ -19,6 +19,7 @@ final readonly class LocalMutation
         private int $lockWaitMilliseconds,
         private ?int $maxTreeEntries,
         private TreeDeletionSyncMode $treeDeletionSyncMode,
+        private FileMutationLockMode $fileMutationLockMode,
     ) {}
 
     /** @template T
@@ -27,7 +28,7 @@ final readonly class LocalMutation
      */
     private function locked(callable $operation, StoragePath ...$filePaths): mixed
     {
-        $locks = $this->namespace->lock($this->lockWaitMilliseconds, $filePaths);
+        $locks = $this->namespace->lock($this->lockWaitMilliseconds, $filePaths, $this->fileMutationLockMode);
         $failure = null;
         $completed = false;
         try {
