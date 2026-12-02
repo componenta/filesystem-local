@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{DirectoryInterface, StoragePath, WriteMode};
-use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, WriteException};
-use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationBusyException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PreparedWriteBusyException, PublicationSyncException, TimestampUpdateException, UnsafeEntryException};
+use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, ReadException, SizeLimitExceededException, TraversalLimitExceededException, WriteException};
+use Componenta\Filesystem\Local\Exception\{InPlaceAppendException, MutationBusyException, MutationCleanupException, NamespaceSyncException, PartialDirectoryCreationException, PartialFileCreationException, PreparedWriteBusyException, PublicationSyncException, TimestampUpdateException, UnsafeEntryException};
 use Componenta\Stdlib\ResourceStreamWriter;
 
 /** @internal Coordinates mutations through the configured root protocol. */
@@ -64,6 +64,77 @@ final readonly class LocalMutation
     public function write(StoragePath $path, iterable $chunks, WriteMode $mode): void
     {
         $this->locked(fn() => $this->replace($path, $chunks, $mode), $path);
+    }
+
+    /**
+     * Create-only batch in a single existing directory. Materialize and
+     * validate the bounded input before holding any namespace locks.
+     * @param iterable<array{string,string}> $files
+     */
+    public function createFiles(StoragePath $directory, iterable $files, int $maxEntries, ?int $maxBytes): void
+    {
+        if ($maxEntries < 1 || ($maxBytes !== null && $maxBytes < 0)) {
+            throw new \InvalidArgumentException('Invalid batch creation budget.');
+        }
+        $plan = [];
+        $requested = [];
+        $remaining = $maxBytes;
+        foreach ($files as $item) {
+            if (count($plan) >= $maxEntries) throw new TraversalLimitExceededException('File creation batch entry budget exceeded.');
+            [$name, $content] = self::batchItem($item);
+            $path = $directory->join($name);
+            $native = $this->namespace->nativePath($path);
+            $key = '/' . $name;
+            if (isset($requested[$key])) throw new \InvalidArgumentException('Duplicate batch filename.');
+            $requested[$key] = $path;
+            if ($remaining !== null) {
+                $size = strlen($content);
+                if ($size > $remaining) throw new SizeLimitExceededException('File creation batch byte budget exceeded.');
+                $remaining -= $size;
+            }
+            $plan[] = [$path, $native, $content];
+        }
+        if ($plan === []) return;
+
+        // Exclusive directory/subtree admission prevents all cooperating
+        // changes to the candidate names until the last publication finishes.
+        $this->locked(function () use ($directory, $plan, $requested): void {
+            [$parent] = $this->namespace->requireEntry($directory, true);
+            // One complete scan proves absence for every requested name. Do
+            // not cache unrelated names or reuse this observation after unlock.
+            foreach ($this->namespace->names($parent) as $name) {
+                $occupied = $requested['/' . $name] ?? null;
+                if ($occupied === null) continue;
+                if ($this->namespace->lookup($occupied) === null) {
+                    throw new ReadException('Batch destination changed during admission.');
+                }
+                throw new EntryAlreadyExistsException('Batch destination already exists: ' . $occupied->value);
+            }
+            $completed = 0;
+            foreach ($plan as [$path, $native, $content]) {
+                try {
+                    $this->stage($native, [$content]);
+                } catch (\Throwable $failure) {
+                    $published = match (true) {
+                        $failure instanceof MutationCleanupException => $failure->committed,
+                        $failure instanceof PublicationSyncException => $failure->published,
+                        default => null,
+                    };
+                    throw new PartialFileCreationException($completed, $path, $published, $failure);
+                }
+                ++$completed;
+            }
+        }, ...$this->treePaths($directory));
+    }
+
+    /** @return array{string,string} */
+    private static function batchItem(mixed $item): array
+    {
+        if (!is_array($item) || !array_is_list($item) || count($item) !== 2
+            || !is_string($item[0]) || !is_string($item[1])) {
+            throw new \InvalidArgumentException('Expected [filename, binary content] in file creation batch.');
+        }
+        return [$item[0], $item[1]];
     }
 
     /** @param iterable<string> $chunks */

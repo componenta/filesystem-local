@@ -28,6 +28,7 @@
             "@php tests/run.php",
             "@php tests/deep-listing.php",
             "@php tests/write.php",
+            "@php tests/batch-create.php",
             "@php tests/durability.php",
             "@php tests/lock-wait.php",
             "@php tests/parallel.php",

@@ -197,3 +197,14 @@ Deep directory traversal retains at most 16 suspended native directory listings 
 Negative native lookup remains a linear directory scan when `lstat()` cannot identify a target. The scan does not use a persistent name cache: another cooperating process can change the directory, and PHP's second-resolution stat fields are not a safe invalidation token. A dedicated non-yielding scan avoids per-name generator and error-handler overhead while retaining explicit read errors and the exact-name check. Mass creation in one large directory can still be quadratic; use bounded fan-out or an explicitly designed batch interface rather than weakening absence verification.
 
 For adapter-owned complete, range, line and chunk reads, the original native descriptor remains available for a final cleanup attempt after the PSR-7 wrapper closes or throws. A failed wrapper close is still reported, including the primary read failure and any native fallback failure. A successful public `readStream()` instead transfers ownership to the caller; the adapter cannot supervise later closure of that stream.
+
+For mass creation of small files in one existing directory, use the create-only batch:
+
+```php
+$storage->directory('products')->createFiles([
+    ['one.txt', 'first'],
+    ['two.txt', 'second'],
+], maxEntries: 1000, maxBytes: 16 * 1024 * 1024);
+```
+
+This performs one absence scan under exclusive directory admission, then independently publishes each file. The batch is not an all-or-nothing transaction; see the [batch creation contract](docs/mutations.md#create-only-batches-of-direct-files).

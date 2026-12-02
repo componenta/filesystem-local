@@ -28,6 +28,16 @@ final class WritableLocalDirectory extends LocalDirectory implements TreeImporta
         }
         $this->mutation->importDirectory($source, $this->path, $maxEntries, $maxBytes);
     }
+    /**
+     * Create new direct files under one admission; not an atomic batch.
+     * Each item is [one basename segment, binary content].
+     * @param iterable<array{string,string}> $files
+     */
+    public function createFiles(iterable $files, int $maxEntries = 10000, ?int $maxBytes = null): void
+    {
+        $this->mutation->createFiles($this->path, $files, $maxEntries, $maxBytes);
+    }
+
     public function create(bool $recursive = false): void { $this->mutation->createDirectory($this->path, $recursive); }
     public function createExclusive(): void { $this->mutation->createDirectoryExclusive($this->path); }
     public function delete(): void { $this->mutation->delete($this->path, true); }
