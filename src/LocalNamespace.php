@@ -6,7 +6,7 @@ namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{DirectoryMetadata, FileMetadata, StoragePath};
 use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, WriteException};
-use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, UnsafeEntryException};
+use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, ReadCleanupException, UnsafeEntryException};
 
 /** @internal Trusted Linux namespace. Not a security sandbox against concurrent hostile renames. */
 final class LocalNamespace
@@ -414,10 +414,20 @@ final class LocalNamespace
                 throw new UnsafeEntryException('Native file identity changed during open.');
             }
         } catch (\Throwable $e) {
-            fclose($handle);
+            try {
+                self::closeReadHandle($handle);
+            } catch (\Throwable $cleanup) {
+                throw new ReadCleanupException($cleanup, $e);
+            }
             throw $e;
         }
         return $handle;
+    }
+
+    /** @param resource $handle */
+    public static function closeReadHandle($handle): void
+    {
+        if (!@fclose($handle)) throw new ReadException('Cannot close native read descriptor.');
     }
 
     /** @return array{resource, int} Verified existing file in native append mode, original byte size. */

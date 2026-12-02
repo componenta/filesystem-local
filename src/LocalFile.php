@@ -38,12 +38,27 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
             }
             return $stream;
         } catch (\Throwable $failure) {
+            $wrapperFailure = null;
+            $nativeFailure = null;
             try {
                 if ($stream !== null) $stream->close();
-                if (is_resource($resource)) fclose($resource);
             } catch (\Throwable $cleanup) {
-                if (is_resource($resource)) fclose($resource);
-                throw new ReadCleanupException($cleanup, $failure);
+                $wrapperFailure = $cleanup;
+            }
+            // A factory or wrapper may fail before releasing the raw handle.
+            // Try its native fallback once, even if the wrapper close threw.
+            if (is_resource($resource)) {
+                try {
+                    LocalNamespace::closeReadHandle($resource);
+                } catch (\Throwable $cleanup) {
+                    $nativeFailure = $cleanup;
+                }
+            }
+            if ($wrapperFailure !== null) {
+                throw new ReadCleanupException($wrapperFailure, $failure, $nativeFailure);
+            }
+            if ($nativeFailure !== null) {
+                throw new ReadCleanupException($nativeFailure, $failure);
             }
             throw self::translate($failure);
         }
