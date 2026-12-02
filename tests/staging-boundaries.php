@@ -43,7 +43,10 @@ namespace Componenta\Filesystem\Local {
     function mkdir(string $path,int $permissions=0777,bool $recursive=false,$context=null): bool
     {
         // Count staging creation, independent of successful final publication.
-        if(LocalStaging::isName(basename($path)))++$GLOBALS['boundaryContainers'];
+        if(LocalStaging::isName(basename($path))){
+            ++$GLOBALS['boundaryContainers'];
+            if($GLOBALS['boundaryStopAtStaging']??false)throw new \RuntimeException('Staging preflight accepted.');
+        }
         return $context===null?\mkdir($path,$permissions,$recursive):\mkdir($path,$permissions,$recursive,$context);
     }
 }
@@ -131,11 +134,22 @@ namespace {
             $longBase=$root.'/pool-boundary';mkdir($longBase,0700);
             $longRoot=boundaryDirectory($longBase,boundarySegments($longRootLength-strlen($longBase)));
             same($longRootLength,strlen($longRoot));
-            // Use the ordinary constructor: validates the namespace and acquires the root lock.
-            $longFs=new WritableLocalFilesystem($longRoot,$factory,fileMutationLockMode:FileMutationLockMode::Striped);
-            same(true,is_file($longRoot.'/'.LocalFileLocks::NAME.'/protocol'));
-            same(259,count(scandir($longRoot.'/'.LocalFileLocks::NAME)));
-            same([],iterator_to_array($longFs->stagingNames(),false));
+            // This is a preflight boundary, not a guarantee of PHP wrapper
+            // support. In particular fopen can refuse the 4095-byte marker.
+            // Stop at the first mkdir after the boundary has been accepted.
+            $before=$boundaryContainers;$boundaryStopAtStaging=true;
+            try{
+                $error=fails(RuntimeException::class,static fn()=>new WritableLocalFilesystem($longRoot,$factory,fileMutationLockMode:FileMutationLockMode::Striped));
+                same('Staging preflight accepted.',$error->getMessage());
+            }finally{unset($boundaryStopAtStaging);}
+            same($before+1,$boundaryContainers);
+            same(['.','..'],scandir($longRoot));
+            // An ordinary pool must also succeed on a real, shorter root.
+            $shortRoot=$root.'/pool-short';mkdir($shortRoot,0700);
+            $shortFs=new WritableLocalFilesystem($shortRoot,$factory,fileMutationLockMode:FileMutationLockMode::Striped);
+            same(true,is_file($shortRoot.'/'.LocalFileLocks::NAME.'/protocol'));
+            same(259,count(scandir($shortRoot.'/'.LocalFileLocks::NAME)));
+            same([],iterator_to_array($shortFs->stagingNames(),false));
             $tooLongBase=$root.'/pool-too-long';mkdir($tooLongBase,0700);
             $tooLong=boundaryDirectory($tooLongBase,boundarySegments($longRootLength+1-strlen($tooLongBase)));
             $before=$boundaryContainers;
@@ -180,9 +194,14 @@ namespace {
             $suffix=implode('/',array_merge($segments,[$leaf]));
             same(4095,$stageLength+1+strlen($suffix));
             $longSource=$fs->directory('long-source');
-            $copy=$longSource->copyTo(new StoragePath('long-copy'));
-            same('edge',$fs->file('long-copy/'.$suffix)->read());
-            $copy->deleteRecursively();
+            $before=$boundaryContainers;$boundaryStopAtStaging=true;
+            try{
+                $error=fails(RuntimeException::class,static fn()=>$longSource->copyTo(new StoragePath('long-copy')));
+                same('Staging preflight accepted.',$error->getMessage());
+            }finally{unset($boundaryStopAtStaging);}
+            same($before+1,$boundaryContainers);
+            same(false,$fs->directory('long-copy')->exists());
+            same('edge',$fs->file('long-source/'.$suffix)->read());
             // The extra byte is legal at both source and final target, but
             // exceeds the private staging path. Reject before creating it.
             rename($parent.'/'.$leaf,$parent.'/'.$leaf.'z');
