@@ -29,6 +29,12 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
 
     public function readStream(): StreamInterface
     {
+        return $this->openOwnedStream()[0];
+    }
+
+    /** @return array{StreamInterface, resource} */
+    private function openOwnedStream(): array
+    {
         $resource = $this->namespace->open($this->path);
         $stream = null;
         try {
@@ -36,31 +42,39 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
             if (!$stream->isReadable() || !$stream->isSeekable() || $stream->isWritable() || $stream->tell() !== 0) {
                 throw new ReadException('Expected a seekable read-only stream at byte zero.');
             }
-            return $stream;
+            return [$stream, $resource];
         } catch (\Throwable $failure) {
-            $wrapperFailure = null;
-            $nativeFailure = null;
-            try {
-                if ($stream !== null) $stream->close();
-            } catch (\Throwable $cleanup) {
-                $wrapperFailure = $cleanup;
-            }
-            // A factory or wrapper may fail before releasing the raw handle.
-            // Try its native fallback once, even if the wrapper close threw.
-            if (is_resource($resource)) {
-                try {
-                    LocalNamespace::closeReadHandle($resource);
-                } catch (\Throwable $cleanup) {
-                    $nativeFailure = $cleanup;
-                }
-            }
-            if ($wrapperFailure !== null) {
-                throw new ReadCleanupException($wrapperFailure, $failure, $nativeFailure);
-            }
-            if ($nativeFailure !== null) {
-                throw new ReadCleanupException($nativeFailure, $failure);
-            }
+            self::closeOwned($stream, $resource, $failure);
             throw self::translate($failure);
+        }
+    }
+
+    /**
+     * Close the wrapper first, then release the original native descriptor if
+     * it is still live. The fallback is available only for adapter-owned reads.
+     * @param resource $resource
+     */
+    private static function closeOwned(?StreamInterface $stream, $resource, ?\Throwable $failure): void
+    {
+        $wrapperFailure = null;
+        $nativeFailure = null;
+        try {
+            if ($stream !== null) $stream->close();
+        } catch (\Throwable $cleanup) {
+            $wrapperFailure = $cleanup;
+        }
+        if (is_resource($resource)) {
+            try {
+                LocalNamespace::closeReadHandle($resource);
+            } catch (\Throwable $cleanup) {
+                $nativeFailure = $cleanup;
+            }
+        }
+        if ($wrapperFailure !== null) {
+            throw new ReadCleanupException($wrapperFailure, $failure, $nativeFailure);
+        }
+        if ($nativeFailure !== null) {
+            throw new ReadCleanupException($nativeFailure, $failure);
         }
     }
 
@@ -74,20 +88,14 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
         };
     }
 
-    private static function close(StreamInterface $stream, ?\Throwable $failure): void
-    {
-        try { $stream->close(); }
-        catch (\Throwable $cleanup) { throw new ReadCleanupException($cleanup, $failure); }
-    }
-
     /** @param callable(StreamInterface): string $read */
     private function consume(callable $read): string
     {
-        $stream = $this->readStream();
+        [$stream, $resource] = $this->openOwnedStream();
         $failure = null;
         try { return $read($stream); }
         catch (\Throwable $e) { $failure = self::translate($e); throw $failure; }
-        finally { self::close($stream, $failure); }
+        finally { self::closeOwned($stream, $resource, $failure); }
     }
 
     /** @param callable(StreamInterface): iterable<int,string> $read
@@ -95,11 +103,11 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
      */
     private function iterate(callable $read): \Generator
     {
-        $stream = $this->readStream();
+        [$stream, $resource] = $this->openOwnedStream();
         $failure = null;
         try { foreach ($read($stream) as $bytes) yield $bytes; }
         catch (\Throwable $e) { $failure = self::translate($e); throw $failure; }
-        finally { self::close($stream, $failure); }
+        finally { self::closeOwned($stream, $resource, $failure); }
     }
 
     private static function validateLimit(?int $limit): void

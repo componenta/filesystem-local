@@ -46,9 +46,17 @@ namespace {
                 public function createStreamFromResource($resource): StreamInterface {
                     $this->resource=$resource;
                     if ($this->mode==='factory') throw new RuntimeException('factory failure');
-                    return new class($resource,$this->mode==='wrapper') extends NativeStream {
-                        public function __construct($resource,private bool $failClose) { parent::__construct($resource); }
-                        public function isReadable(): bool { return false; }
+                    return new class($resource,$this->mode) extends NativeStream {
+                        private bool $failClose;
+                        public function __construct($resource,private readonly string $mode) {
+                            parent::__construct($resource);
+                            $this->failClose=in_array($mode,['wrapper','owned-close','owned-read-close'],true);
+                        }
+                        public function isReadable(): bool { return str_starts_with($this->mode,'owned-') && parent::isReadable(); }
+                        public function read(int $length): string {
+                            if ($this->mode==='owned-read-close') throw new RuntimeException('injected read failure');
+                            return parent::read($length);
+                        }
                         public function close(): void {
                             if ($this->failClose) { $this->failClose=false; throw new RuntimeException('wrapper close failure'); }
                             parent::close();
@@ -89,6 +97,32 @@ namespace {
             $faulty->mode='invalid';$readCloseCalls=0;
             fails(ReadException::class,static fn()=>$file->readStream());
             same(0,$readCloseCalls);same(false,is_resource($faulty->resource));
+            // Once admitted, the adapter still owns the original descriptor
+            // for read(), readRange() and iterators. A failing wrapper must
+            // not prevent the native fallback or hide a primary read failure.
+            foreach ([
+                static fn()=>$file->read(),
+                static fn()=>$file->readRange(0,2),
+                static fn()=>iterator_to_array($file->readChunks(2,null),false),
+                static fn()=>iterator_to_array($file->readLines(10,null),false),
+            ] as $operation) {
+                foreach (['normal','false','throw'] as $mode) {
+                    $readCloseMode=$mode;$readCloseCalls=0;$faulty->mode='owned-close';
+                    $error=fails(ReadCleanupException::class,$operation);
+                    same(null,$error->readFailure);
+                    same('wrapper close failure',$error->getPrevious()->getMessage());
+                    same($mode!=='normal',$error->nativeCloseFailure!==null);
+                    same(1,$readCloseCalls);same(false,is_resource($faulty->resource));
+
+                    $readCloseCalls=0;$faulty->mode='owned-read-close';
+                    $error=fails(ReadCleanupException::class,$operation);
+                    same(true,$error->readFailure instanceof ReadException);
+                    same('wrapper close failure',$error->getPrevious()->getMessage());
+                    same($mode!=='normal',$error->nativeCloseFailure!==null);
+                    same(1,$readCloseCalls);same(false,is_resource($faulty->resource));
+                }
+            }
+            $readCloseMode='normal';
             same('data',(new LocalFilesystem($root,$factory))->file('f')->read());
         }
         printf("PASS read cleanup fault contract: %d checks (%d stream factory variants)\n",$checks,count($factories));
