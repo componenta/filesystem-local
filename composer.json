@@ -53,7 +53,8 @@
         "coverage": "@php .ci/filesystem/tests/Tools/coverage.php .",
         "mutate:targeted": "@php .ci/filesystem/tests/Tools/mutation.php .",
         "mutate:automatic": "@php .ci/filesystem/tests/Tools/mutation-auto.php .",
-        "mutate:report": "@php .ci/filesystem/tests/Tools/mutation-auto-report.php ."
+        "mutate:report": "@php .ci/filesystem/tests/Tools/mutation-auto-report.php .",
+        "benchmark:workloads": "@php benchmarks/workloads.php"
     },
     "extra": {
         "branch-alias": {

@@ -90,3 +90,14 @@ jobs:
           path: .coverage/automatic-mutations.json
           include-hidden-files: true
           if-no-files-found: warn
+
+      - name: Measure comparative filesystem workloads
+        if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
+        run: XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/workloads.php 5
+      - uses: actions/upload-artifact@v4
+        if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
+        with:
+          name: comparative-workloads-8.4
+          path: .coverage/workloads.json
+          include-hidden-files: true
+          if-no-files-found: error
