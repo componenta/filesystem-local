@@ -41,15 +41,17 @@ final class LocalStagedFile
         if (!@chmod($this->temporary, 0600)) throw new WriteException('Cannot set private staging file permissions.');
         try {
             ResourceStreamWriter::writeChunks($handle, $chunks);
-        } catch (StreamSizeLimitException $e) {
-            throw new SizeLimitExceededException('Input stream exceeds byte limit.', previous: $e);
-        } catch (StreamExceptionInterface $e) {
-            throw new WriteException('Cannot consume input stream.', previous: $e);
-        } catch (ResourceStreamWriteExceptionInterface $e) {
-            throw new WriteException('Cannot write staged content.', previous: $e);
-        } catch (\RuntimeException $e) {
-            if ($e instanceof FilesystemExceptionInterface) throw $e;
-            throw new WriteException('Cannot consume input stream.', previous: $e);
+        } catch (\Throwable $e) {
+            // The input iterable is lazy and can throw independently of the
+            // writer's declared exceptions, including during EOF inspection.
+            throw match (true) {
+                $e instanceof StreamSizeLimitException => new SizeLimitExceededException('Input stream exceeds byte limit.', previous: $e),
+                $e instanceof StreamExceptionInterface => new WriteException('Cannot consume input stream.', previous: $e),
+                $e instanceof ResourceStreamWriteExceptionInterface => new WriteException('Cannot write staged content.', previous: $e),
+                $e instanceof FilesystemExceptionInterface => $e,
+                $e instanceof \RuntimeException => new WriteException('Cannot consume input stream.', previous: $e),
+                default => $e,
+            };
         }
         if (!@fflush($handle)) throw new WriteException('Cannot flush staged content.');
         if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::resource($handle, false);

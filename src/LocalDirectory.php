@@ -25,5 +25,6 @@ class LocalDirectory implements DirectoryMetadataProviderInterface
     public function exists(): bool { return $this->namespace->exists($this->path, true); }
     public function file(string $name): LocalFile { return $this->filesystem->file($this->path->join($name)); }
     public function directory(string $name): self { return $this->filesystem->directory($this->path->join($name)); }
+    /** @return DirectoryIterator<\Componenta\Filesystem\FilesystemEntryInterface> */
     public function getIterator(): DirectoryIterator { return $this->filesystem->iteratorFor($this->path); }
 }

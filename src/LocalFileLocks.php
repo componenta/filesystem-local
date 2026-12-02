@@ -64,8 +64,8 @@ final class LocalFileLocks
             throw new UnsafeEntryException('Unsafe file lock pool directory.');
         }
         $marker = $directory . '/' . self::MARKER;
-        $metadata = self::regular($marker, $stat, strlen($signature));
-        if (@file_get_contents($marker, false, null, 0, $metadata['size'] + 1) !== $signature) {
+        self::regular($marker, $stat, strlen($signature));
+        if (@file_get_contents($marker, false, null, 0, strlen($signature) + 1) !== $signature) {
             throw new UnsafeEntryException('Unrecognized file lock pool protocol.');
         }
         return [$directory, $stat];

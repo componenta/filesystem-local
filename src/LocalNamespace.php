@@ -36,7 +36,10 @@ final class LocalNamespace
     /** @param array<string|int, int> $stat */
     private static function kind(array $stat): int { return $stat['mode'] & self::MASK; }
 
-    /** @param array<string|int, int> $a @param array<string|int, int> $b */
+    /**
+     * @param array<string|int, int> $a
+     * @param array<string|int, int> $b
+     */
     private static function sameEntry(array $a, array $b): bool { return $a['dev'] === $b['dev'] && $a['ino'] === $b['ino']; }
 
     /** @return array<string|int, int> */
@@ -125,7 +128,7 @@ final class LocalNamespace
     private static function monotonicNanoseconds(): int
     {
         $now = hrtime(true);
-        if (!is_int($now) || $now < 0) {
+        if (!is_int($now)) {
             throw new \Componenta\Filesystem\Exception\WriteException('Monotonic nanosecond clock is unavailable.');
         }
         return $now;
@@ -319,6 +322,11 @@ final class LocalNamespace
      */
     private function lockNative(string $native, array $before, int $mode, ?int $started, int $budget, array &$locks, bool $stripe = false): void
     {
+        $operation = match ($mode) {
+            LOCK_SH => LOCK_SH | LOCK_NB,
+            LOCK_EX => LOCK_EX | LOCK_NB,
+            default => throw new \LogicException('Invalid native mutation lock mode.'),
+        };
         $handle = @fopen($native, 'rb');
         if ($handle === false) throw new WriteException('Cannot open mutation lock resource.');
         // Register immediately, even if descriptor validation or acquisition fails.
@@ -329,7 +337,7 @@ final class LocalNamespace
         }
         while (true) {
             $wouldBlock = 0;
-            if (@flock($handle, $mode | LOCK_NB, $wouldBlock)) break;
+            if (@flock($handle, $operation, $wouldBlock)) break;
             if ($wouldBlock !== 1) throw new WriteException('Cannot acquire mutation lock.');
             if ($started === null) throw new MutationBusyException('Another local mutation owns a conflicting lock.');
             $remaining = $budget - (self::monotonicNanoseconds() - $started);
@@ -346,7 +354,10 @@ final class LocalNamespace
         }
     }
 
-    /** @param array<string|int, int> $before @param array<string|int, int> $after */
+    /**
+     * @param array<string|int, int> $before
+     * @param array<string|int, int> $after
+     */
     private static function matchesLock(array $before, array $after, bool $stripe): bool
     {
         if (!self::sameEntry($before, $after)) return false;

@@ -27,7 +27,7 @@ final readonly class LocalMutation
      */
     private function locked(callable $operation, StoragePath ...$filePaths): mixed
     {
-        return $this->underLocks($this->namespace->lock($this->lockWaitMilliseconds, $filePaths, $this->fileMutationLockMode), $operation);
+        return $this->underLocks($this->namespace->lock($this->lockWaitMilliseconds, array_values($filePaths), $this->fileMutationLockMode), $operation);
     }
 
     /** @template T
@@ -229,7 +229,7 @@ final readonly class LocalMutation
     /** @return list<StoragePath> */
     private function treePaths(StoragePath ...$paths): array
     {
-        return $this->fileMutationLockMode === FileMutationLockMode::Hierarchical ? $paths : [];
+        return $this->fileMutationLockMode === FileMutationLockMode::Hierarchical ? array_values($paths) : [];
     }
 
     public function setTimestamps(StoragePath $path, bool $directory, \DateTimeImmutable $modifiedAt, \DateTimeImmutable $accessedAt): void
