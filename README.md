@@ -208,3 +208,7 @@ $storage->directory('products')->createFiles([
 ```
 
 This performs one absence scan under exclusive directory admission, then independently publishes each file. The batch is not an all-or-nothing transaction; see the [batch creation contract](docs/mutations.md#create-only-batches-of-direct-files).
+
+### Optional tree content budget
+
+Use `new WritableLocalFilesystem($root, $streamFactory, maxTreeBytes: 104857600)` to cap the total file contents copied by a native directory copy or portable directory import. The default `null` does not impose a byte ceiling; zero permits only trees with empty files. A caller-supplied import budget cannot override the configured ceiling. This option is separate from `maxTreeEntries` and does not limit ordinary file operations, native moves, deletion, or total storage usage. See [mutation semantics](docs/mutations.md).
