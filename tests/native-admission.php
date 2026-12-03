@@ -133,6 +133,11 @@ namespace {
                 rejects(InvalidPathException::class,static fn()=>new LocalFilesystem($invalid,$factory));
             }
             $fs=new LocalFilesystem($root,$factory);$ns=new LocalNamespace($root);
+            // An uninitialized pool is definitively absent. Test the returned
+            // value before indexing it, so a mutant cannot fail by warning.
+            $device=\lstat($root)['dev'];
+            same(null,LocalFileLocks::inspect($ns,$root,$device));
+            same(null,LocalFileLocks::inspect($ns,$root,$device,true));
             // The negative lookup optimization must not map failed stat of an
             // existing name to absence, even when the parent is enumerable.
             $missingProbe = $root.'/negative-lookup-probe';
@@ -237,7 +242,9 @@ namespace {
             $poolPath=$root.'/'.LocalFileLocks::NAME;
             $device=stat($root)['dev'];
             $inspect=static fn()=>LocalFileLocks::inspect($ns,$root,$device);
-            $pool=$inspect();same($poolPath,$pool[0]);
+            $pool=$inspect();
+            same(true,is_array($pool),'A published lock pool must not be reported absent.');
+            same($poolPath,$pool[0]);
             rejects(UnsafeEntryException::class,static fn()=>LocalFileLocks::inspect($ns,$root,$device+1));
             statFault('lstat',$poolPath,changedField('mode',0040755),$inspect,UnsafeEntryException::class);
             statFault('lstat',$poolPath,static fn(array $s):bool=>false,$inspect,UnsafeEntryException::class);
@@ -247,7 +254,9 @@ namespace {
             // with a persistently unreadable or malformed pool.
             $admissionFault=['kind'=>'lstat','path'=>$poolPath,'change'=>static fn(array $s):bool=>false,'nth'=>1,'calls'=>0,'applied'=>0];
             try {
-                same($poolPath,$inspect()[0]);
+                $observed=$inspect();
+                same(true,is_array($observed),'The recovered stat must not be treated as absence.');
+                same($poolPath,$observed[0]);
                 same(1,$admissionFault['applied']);
                 same(2,$admissionFault['calls']);
             } finally { $admissionFault=null; }

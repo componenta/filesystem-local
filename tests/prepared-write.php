@@ -14,8 +14,8 @@ namespace Componenta\Filesystem\Local {
 }
 
 namespace {
-    use Componenta\Filesystem\Exception\{EntryAlreadyExistsException, EntryNotFoundException, SizeLimitExceededException};
-    use Componenta\Filesystem\Local\{FileMutationLockMode, FilePublicationMode, LocalFileLocks, StreamWriteMode, WritableLocalFilesystem};
+    use Componenta\Filesystem\Exception\{EntryAlreadyExistsException, EntryNotFoundException, InvalidOperationException, SizeLimitExceededException};
+    use Componenta\Filesystem\Local\{FileMutationLockMode, FilePublicationMode, LocalFileLocks, LocalMutation, LocalNamespace, StreamWriteMode, TreeDeletionSyncMode, WritableLocalFilesystem};
     use Componenta\Filesystem\Local\Exception\{MutationBusyException, PublicationSyncException};
     use Componenta\Filesystem\{StoragePath, WriteMode};
 
@@ -23,6 +23,22 @@ namespace {
     if (!function_exists('proc_open')) throw new RuntimeException('Prepared write tests require proc_open.');
     $base = sys_get_temp_dir().'/componenta-prepared-'.bin2hex(random_bytes(12)); mkdir($base, 0700);
     try {
+        // Public file handles reject the root at construction. Exercise the
+        // internal prepared admission too, with an input that must stay idle.
+        // Its null-parent branch must enter ordinary root validation rather
+        // than dereference a nonexistent parent.
+        $ns=new LocalNamespace($base);
+        $mutation=new LocalMutation($ns,FilePublicationMode::Atomic,0,null,TreeDeletionSyncMode::PerEntry,FileMutationLockMode::PerDirectory);
+        $consumed=false;
+        $chunks=(static function()use(&$consumed):Generator{$consumed=true;yield 'unexpected';})();
+        try {
+            $mutation->writePrepared(new StoragePath(),$chunks,WriteMode::Upsert);
+            throw new RuntimeException('Prepared write unexpectedly accepted the root.');
+        } catch (Throwable $failure) {
+            same(true,$failure instanceof InvalidOperationException,'Expected invalid root operation; got '.$failure::class);
+        }
+        same(false,$consumed);
+        same(['.','..'],scandir($base));
         foreach ($factories as $factory) {
             foreach ([FileMutationLockMode::PerDirectory, FileMutationLockMode::Striped] as $lockMode) {
                 $root = $base.'/root'; mkdir($root, 0700);

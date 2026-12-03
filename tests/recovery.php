@@ -96,7 +96,12 @@ namespace {
             unset($recoveryFailAt);
             same(true,$fs->recoverStaging('a',$name,3)); same(false,is_dir($path)); same('tree-data',$fs->file('source/data')->read());
             // Marker-only remnants are safe to remove; empty unmarked containers are not.
-            LocalStaging::create($path); same(true,$fs->recoverStaging('a',$name));
+            LocalStaging::create($path);
+            try {
+                same(true,$fs->recoverStaging('a',$name));
+            } catch (Throwable $failure) {
+                throw new RuntimeException('Empty recovery plan must terminate without accessing an element.',previous:$failure);
+            }
             same([],iterator_to_array($fs->stagingNames('a'),false));
             $fs->directory('a')->delete(); $fs->directory('source')->deleteRecursively();
         }
