@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Componenta\Filesystem\{DirectoryTraversalMode, FileInterface, FileReadMode, StoragePath, WriteMode};
-use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, SizeLimitExceededException};
+use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, EntryAlreadyExistsException, EntryNotFoundException, EntryTypeMismatchException, InvalidOperationException, SizeLimitExceededException};
 use Componenta\Filesystem\Local\{FileMutationLockMode, FilePublicationMode, WritableLocalFilesystem};
 use Componenta\Filesystem\Memory\MemoryFilesystem;
 
@@ -148,7 +148,7 @@ try {
                         } elseif ($action===10&&$files!==[]) {
                             $source=choose($files);
                             $operation=static fn($s)=>$s->file($source)->copyTo(new StoragePath($source));
-                            $expected=['error',\\Componenta\\Filesystem\\Exception\\InvalidOperationException::class];
+                            $expected=['error',InvalidOperationException::class];
                         } elseif ($action===11) {
                             $operation=static fn($s)=>$s->directory($path)->createExclusive();
                             if ($occupied) $expected=['error',EntryAlreadyExistsException::class];
