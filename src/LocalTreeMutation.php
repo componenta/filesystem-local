@@ -18,6 +18,7 @@ final readonly class LocalTreeMutation
         private FilePublicationMode $publicationMode,
         private ?int $maxTreeEntries = null,
         private TreeDeletionSyncMode $treeDeletionSyncMode = TreeDeletionSyncMode::PerEntry,
+        private ?int $maxTreeBytes = null,
     ) {}
 
     /** @return array{string, list<array{StoragePath, bool}>} Source native root and parent-before-child plan. */
@@ -73,8 +74,11 @@ final readonly class LocalTreeMutation
     public function copy(StoragePath $source, StoragePath $destination): void
     {
         [$target, , $plan] = $this->transferPlan($source, $destination);
+        $remaining = $this->maxTreeBytes;
         $this->publishTree($target, $plan, strlen($source->value),
-            fn(StoragePath $path, string $native, mixed $output, bool|FileInterface $entry) => $this->copyFile($path, $native, $output));
+            function (StoragePath $path, string $native, mixed $output, bool|FileInterface $entry) use (&$remaining): void {
+                $this->copyFile($path, $native, $output, $remaining);
+            });
     }
 
     public function import(DirectoryInterface $source, StoragePath $destination, ?int $maxEntries, ?int $maxBytes): void
@@ -83,6 +87,7 @@ final readonly class LocalTreeMutation
         [$target, $existing] = $this->namespace->target($destination);
         if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
         if ($this->maxTreeEntries !== null) $maxEntries = min($maxEntries ?? $this->maxTreeEntries, $this->maxTreeEntries);
+        if ($this->maxTreeBytes !== null) $maxBytes = min($maxBytes ?? $this->maxTreeBytes, $this->maxTreeBytes);
         $plan = DirectoryTreePlan::build($source, $destination, $maxEntries);
         foreach ($plan as [$path]) $this->namespace->nativePath($path);
         $remaining = $maxBytes;
@@ -146,7 +151,7 @@ final readonly class LocalTreeMutation
     }
 
     /** @param resource $output */
-    private function copyFile(StoragePath $source, string $target, $output): void
+    private function copyFile(StoragePath $source, string $target, $output, ?int &$remaining): void
     {
         $failure = null;
         try {
@@ -156,11 +161,19 @@ final readonly class LocalTreeMutation
             try {
                 $stat = fstat($input);
                 if ($stat === false) throw new ReadException('Cannot inspect source file.');
-                $copied = @stream_copy_to_stream($input, $output);
+                if ($remaining !== null && $stat['size'] > $remaining) {
+                    throw new SizeLimitExceededException('Directory copy byte budget exceeded.');
+                }
+                // A configured budget also bounds actual native data transfer;
+                // do not rely solely on the preceding stat observation.
+                $copied = $remaining === null
+                    ? @stream_copy_to_stream($input, $output)
+                    : @stream_copy_to_stream($input, $output, $remaining);
                 // Native optimized copying can reach the expected size without setting EOF.
                 if ($copied === false || $copied !== $stat['size'] || @fread($input, 1) !== '' || !feof($input)) {
                     throw new WriteException('Cannot copy the complete source file.');
                 }
+                if ($remaining !== null) $remaining -= $copied;
                 if (!@fflush($output)) throw new WriteException('Cannot flush copied file.');
                 if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::resource($output, false);
             } catch (\Throwable $e) {

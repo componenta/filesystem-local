@@ -21,12 +21,16 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         public readonly TreeDeletionSyncMode $treeDeletionSyncMode = TreeDeletionSyncMode::PerEntry,
         public readonly FileMutationLockMode $fileMutationLockMode = FileMutationLockMode::PerDirectory,
         int $maxBufferedDirectoryNames = 65536,
+        public readonly ?int $maxTreeBytes = null,
     ) {
         if ($lockWaitMilliseconds < 0 || $lockWaitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
         }
         if ($maxTreeEntries !== null && $maxTreeEntries < 1) {
             throw new \InvalidArgumentException('Tree entry budget must be positive.');
+        }
+        if ($maxTreeBytes !== null && $maxTreeBytes < 0) {
+            throw new \InvalidArgumentException('Tree byte budget must be nonnegative.');
         }
         if ($publicationMode === FilePublicationMode::Synced && !function_exists('fsync')) {
             throw new \InvalidArgumentException('Native fsync is unavailable.');
@@ -37,7 +41,7 @@ final class WritableLocalFilesystem extends LocalFilesystem implements WritableF
         } else {
             $this->namespace->initializeFileLocks($lockWaitMilliseconds, $fileMutationLockMode);
         }
-        $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds, $maxTreeEntries, $treeDeletionSyncMode, $fileMutationLockMode);
+        $this->mutation = new LocalMutation($this->namespace, $publicationMode, $lockWaitMilliseconds, $maxTreeEntries, $treeDeletionSyncMode, $fileMutationLockMode, $maxTreeBytes);
     }
 
     /** @return iterable<string> Reserved names in one directory, including active and unverified entries. */

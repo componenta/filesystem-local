@@ -19,6 +19,7 @@ final readonly class LocalMutation
         private ?int $maxTreeEntries,
         private TreeDeletionSyncMode $treeDeletionSyncMode,
         private FileMutationLockMode $fileMutationLockMode,
+        private ?int $maxTreeBytes = null,
     ) {}
 
     /** @template T
@@ -280,22 +281,22 @@ final readonly class LocalMutation
 
     public function importDirectory(DirectoryInterface $source, StoragePath $destination, ?int $maxEntries, ?int $maxBytes): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->import($source, $destination, $maxEntries, $maxBytes), ...$this->treePaths($destination));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode, $this->maxTreeBytes))->import($source, $destination, $maxEntries, $maxBytes), ...$this->treePaths($destination));
     }
 
     public function copyDirectory(StoragePath $source, StoragePath $destination): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->copy($source, $destination), ...$this->treePaths($source, $destination));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode, $this->maxTreeBytes))->copy($source, $destination), ...$this->treePaths($source, $destination));
     }
 
     public function moveDirectory(StoragePath $source, StoragePath $destination): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->move($source, $destination), ...$this->treePaths($source, $destination));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode, $this->maxTreeBytes))->move($source, $destination), ...$this->treePaths($source, $destination));
     }
 
     public function deleteRecursively(StoragePath $path): void
     {
-        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode))->delete($path), ...$this->treePaths($path));
+        $this->locked(fn() => (new LocalTreeMutation($this->namespace, $this->publicationMode, $this->maxTreeEntries, $this->treeDeletionSyncMode, $this->maxTreeBytes))->delete($path), ...$this->treePaths($path));
     }
 
     /** @return list<StoragePath> */

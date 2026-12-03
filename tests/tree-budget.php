@@ -2,7 +2,8 @@
 
 declare(strict_types=1);
 
-use Componenta\Filesystem\Exception\TraversalLimitExceededException;
+use Componenta\Filesystem\Exception\{SizeLimitExceededException, TraversalLimitExceededException};
+use Componenta\Filesystem\Memory\MemoryFilesystem;
 use Componenta\Filesystem\Local\WritableLocalFilesystem;
 use Componenta\Filesystem\StoragePath;
 
@@ -12,6 +13,7 @@ try {
     foreach ($factories as $factory) {
         fails(InvalidArgumentException::class, static fn() => new WritableLocalFilesystem($base, $factory, maxTreeEntries: 0));
         fails(InvalidArgumentException::class, static fn() => new WritableLocalFilesystem($base, $factory, maxTreeEntries: -1));
+        fails(InvalidArgumentException::class, static fn() => new WritableLocalFilesystem($base, $factory, maxTreeBytes: -1));
         $unlimited = new WritableLocalFilesystem($base, $factory);
         $unlimited->directory('source/sub')->create(true);
         $unlimited->file('source/0')->write('zero');
@@ -33,6 +35,45 @@ try {
         $moved = $copy->moveTo(new StoragePath('moved'));
         same(false, $copy->exists()); same(true, $moved->exists());
         $moved->deleteRecursively(); same(false, $moved->exists());
+        // Total native copy budget includes data from every file, not just
+        // the size of the largest file; a failed staged copy is invisible.
+        $byteLimited = new WritableLocalFilesystem($base, $factory, maxTreeBytes: 10);
+        same(10, $byteLimited->maxTreeBytes);
+        fails(SizeLimitExceededException::class, static fn() => $byteLimited->directory('source')->copyTo(new StoragePath('byte-target')));
+        same(false, $unlimited->directory('byte-target')->exists());
+        same([], iterator_to_array($unlimited->stagingNames(), false));
+        same('zero', $unlimited->file('source/0')->read());
+        same("binary\0", $unlimited->file('source/sub/data')->read());
+        $byteExact = new WritableLocalFilesystem($base, $factory, maxTreeBytes: 11);
+        $byteCopy = $byteExact->directory('source')->copyTo(new StoragePath('byte-target'));
+        same('zero', $byteCopy->file('0')->read());
+        same("binary\0", $byteCopy->directory('sub')->file('data')->read());
+        // Moves/deletes do not copy file contents and do not consume the byte budget.
+        $zero = new WritableLocalFilesystem($base, $factory, maxTreeBytes: 0);
+        $zero->directory('byte-target')->moveTo(new StoragePath('byte-moved'))->deleteRecursively();
+        same(false, $unlimited->directory('byte-moved')->exists());
+        $unlimited->directory('zero-tree')->create();
+        $unlimited->file('zero-tree/empty')->write('');
+        $zero->directory('zero-tree')->copyTo(new StoragePath('zero-copy'))->deleteRecursively();
+        $unlimited->directory('zero-tree')->deleteRecursively();
+
+        // The configured ceiling also applies to portable imports and cannot
+        // be relaxed by an explicit larger budget.
+        $memory = new MemoryFilesystem($factory);
+        $memory->directory('tree')->create();
+        $memory->file('tree/a')->write('1234');
+        $memory->file('tree/b')->write('5678901');
+        foreach ([null, 100] as $requested) {
+            fails(SizeLimitExceededException::class, static fn() => $byteLimited->directory('import')->importFrom($memory->directory('tree'), maxBytes: $requested));
+            same(false, $unlimited->directory('import')->exists());
+            same([], iterator_to_array($unlimited->stagingNames(), false));
+        }
+        fails(SizeLimitExceededException::class, static fn() => $byteExact->directory('import')->importFrom($memory->directory('tree'), maxBytes: 10));
+        same(false, $unlimited->directory('import')->exists());
+        $byteExact->directory('import')->importFrom($memory->directory('tree'), maxBytes: 11);
+        same('1234', $unlimited->file('import/a')->read());
+        same('5678901', $unlimited->file('import/b')->read());
+        $unlimited->directory('import')->deleteRecursively();
         $one = new WritableLocalFilesystem($base, $factory, maxTreeEntries: 1);
         $one->directory('empty')->create();
         $one->directory('empty')->copyTo(new StoragePath('empty-copy'))->deleteRecursively();
