@@ -131,8 +131,8 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
     {
         if ($maxLineBytes < 1) throw new \InvalidArgumentException('Line limit must be positive.');
         self::validateLimit($maxBytes);
-        return $this->iterate(static function (StreamInterface $s) use ($maxBytes, $maxLineBytes): iterable {
-            return StreamReader::readLines($s, $maxBytes, $maxLineBytes, StreamReadMode::Consume);
+        return $this->iterate(static function (StreamInterface $s) use ($maxBytes, $maxLineBytes): \Generator {
+            yield from StreamReader::readLines($s, $maxBytes, $maxLineBytes, StreamReadMode::Consume);
         });
     }
 
@@ -140,8 +140,8 @@ class LocalFile implements RangeReadableFileInterface, FileMetadataProviderInter
     {
         if ($chunkSize < 1) throw new \InvalidArgumentException('Chunk size must be positive.');
         self::validateLimit($maxBytes);
-        return $this->iterate(static function (StreamInterface $s) use ($chunkSize, $maxBytes): iterable {
-            return StreamReader::readChunks($s, $chunkSize, $maxBytes, StreamReadMode::Consume);
+        return $this->iterate(static function (StreamInterface $s) use ($chunkSize, $maxBytes): \Generator {
+            yield from StreamReader::readChunks($s, $chunkSize, $maxBytes, StreamReadMode::Consume);
         });
     }
 }

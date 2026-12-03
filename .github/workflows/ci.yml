@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: componenta/filesystem
-          ref: 1099fdc6035635d9eddffb07f539b1eda9f1194b
+          ref: d04c6b145a0d7e6c0657dab316a0fdd89678ea23
           path: .ci/filesystem
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: componenta/filesystem-memory
-          ref: 624491389ab2ced7be52945ab9b163c54fc2fbab
+          ref: 2f2b80c8777ede6a460307859781986acfa30aeb
           path: .ci/filesystem-memory
           persist-credentials: false
       - uses: shivammathur/setup-php@v2
@@ -102,7 +102,6 @@ jobs:
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/read-iterator.php 5
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/wide-tree.php 100000 3
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/namespace.php
-          XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/local-source.php
       - uses: actions/upload-artifact@v4
         if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
         with:
@@ -113,7 +112,6 @@ jobs:
             .coverage/read-iterator.json
             .coverage/wide-tree.json
             .coverage/namespace-benchmark.json
-            .coverage/local-source-benchmark.json
           include-hidden-files: true
           if-no-files-found: error
 
