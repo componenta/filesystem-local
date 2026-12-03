@@ -91,8 +91,13 @@ final class LocalNamespace
             clearstatcache(true, $native);
             $stat = @lstat($native);
             if ($stat === false) {
-                if ($this->containsNativeName($parent, $segment)) throw new ReadException('Cannot inspect an existing native entry.');
-                return null;
+                if (!$this->containsNativeName($parent, $segment)) return null;
+                // A cooperating writer may have published the name between
+                // lstat and enumeration. Retry once, then apply exactly the
+                // same device, kind and link-count validation as on first hit.
+                clearstatcache(true, $native);
+                $stat = @lstat($native);
+                if ($stat === false) throw new ReadException('Cannot inspect an existing native entry.');
             }
             if ($stat['dev'] !== $this->device) throw new UnsafeEntryException('Cross-device entries are not supported.');
             $kind = self::kind($stat);

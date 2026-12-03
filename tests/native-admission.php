@@ -141,6 +141,32 @@ namespace {
                 statFault('lstat',$missingProbe,static fn(array $s):bool=>false,static fn()=>$fs->file('negative-lookup-probe')->exists(),ReadException::class);
             } finally { unlink($missingProbe); }
             same(false,$fs->file('negative-lookup-probe')->exists());
+            // Model a cooperating writer publishing after the first negative
+            // observation. The retry must not bypass admission checks.
+            $retryProbe=$root.'/lookup-retry-probe';
+            file_put_contents($retryProbe,'published');
+            try {
+                $admissionFault=['kind'=>'lstat','path'=>$retryProbe,'change'=>static fn(array $s):bool=>false,'nth'=>1,'calls'=>0,'applied'=>0];
+                try {
+                    same(true,$fs->file('lookup-retry-probe')->exists());
+                    same(2,$admissionFault['calls']);
+                    same(1,$admissionFault['applied']);
+                } finally { $admissionFault=null; }
+
+                // Persistent stat failure is still an error, not absence.
+                statFault('lstat',$retryProbe,static fn(array $s):bool=>false,static fn()=>$fs->file('lookup-retry-probe')->exists(),ReadException::class);
+
+                // Each second observation is validated, including native
+                // identity constraints that cannot be inferred from readdir.
+                foreach ([changedField('mode',0120777),incrementedField('dev'),changedField('nlink',2)] as $unsafe) {
+                    $seen=0;
+                    statFault('lstat',$retryProbe,static function(array $s)use(&$seen,$unsafe):array|false{
+                        return ++$seen===1?false:$unsafe($s);
+                    },static fn()=>$fs->file('lookup-retry-probe')->exists(),UnsafeEntryException::class);
+                    same(2,$seen);
+                }
+                same('published',$fs->file('lookup-retry-probe')->read());
+            } finally { unlink($retryProbe); }
             same(null,$fs->root->parent);same('',$fs->directory('d')->parent->path->value);
             same('d',$fs->file('d/f')->parent->path->value);
             same($root.'/'.str_repeat('x',255),$ns->nativePath(new StoragePath(str_repeat('x',255))));

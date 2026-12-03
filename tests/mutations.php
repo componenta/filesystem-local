@@ -29,6 +29,7 @@ return [
     ['pool-transient-stat-retry','src/LocalFileLocks.php',"                \$stat = @lstat(\$directory);\n                if (\$stat === false) throw new UnsafeEntryException('Cannot inspect the file lock pool.');","                throw new UnsafeEntryException('Cannot inspect the file lock pool.');",'tests/native-admission.php'],
     ['directory-descriptor-budget','src/LocalNamespace.php','MAX_OPEN_CHILD_LISTINGS = 16','MAX_OPEN_CHILD_LISTINGS = 1024','tests/deep-listing.php'],
     ['negative-existing-name','src/LocalNamespace.php','if ($name === $expected) return true;','if (false) return true;','tests/native-admission.php'],
+    ['lookup-transient-stat-retry','src/LocalNamespace.php',"                \$stat = @lstat(\$native);\n                if (\$stat === false) throw new ReadException('Cannot inspect an existing native entry.');","                throw new ReadException('Cannot inspect an existing native entry.');",'tests/native-admission.php'],
     ['read-owned-resource-fallback','src/LocalFile.php','if (is_resource($resource)) {','if (false) {','tests/read-cleanup.php'],
     ['batch-target-collision','src/LocalMutation.php','if ($occupied === null) continue;','continue;','tests/batch-create.php'],
     ['batch-entry-limit','src/LocalMutation.php','count($plan) >= $maxEntries','count($plan) > $maxEntries','tests/batch-create.php'],
