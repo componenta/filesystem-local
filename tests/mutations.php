@@ -32,6 +32,7 @@ return [
     ['tree-root-destination','src/LocalTreeMutation.php','$source->isRoot || $destination->isRoot','$source->isRoot && $destination->isRoot','tests/staging-boundaries.php'],
     ['pool-missing-stat-branch','src/LocalFileLocks.php','if ($stat === false) {','if ($stat !== false) {','tests/native-admission.php'],
     ['pool-retry-null-result','src/LocalFileLocks.php','if ($stat === false) return null;','if ($stat !== false) return null;','tests/native-admission.php'],
+    ['append-missing-target-branch','src/LocalMutation.php','if ($entry === null) {','if ($entry !== null) {','tests/append.php'],
     ['prepared-null-parent-fallback','src/LocalMutation.php','if ($parent === null || ($parent->isRoot && !$hierarchical))','if ($parent === null && ($parent->isRoot && !$hierarchical))','tests/prepared-write.php'],
     ['recovery-empty-plan-loop','src/LocalStagingRecovery.php','for ($i = 0; $i < count($plan); ++$i)','for ($i = 0; $i <= count($plan); ++$i)','tests/recovery.php'],
     ['pool-transient-stat-retry','src/LocalFileLocks.php',"                \$stat = @lstat(\$directory);\n                if (\$stat === false) throw new UnsafeEntryException('Cannot inspect the file lock pool.');","                throw new UnsafeEntryException('Cannot inspect the file lock pool.');",'tests/native-admission.php'],

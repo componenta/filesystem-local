@@ -50,7 +50,12 @@ namespace {
         foreach ($factories as $factory) {
             $fs=new WritableLocalFilesystem($base,$factory);
             $f=$fs->file('f');
-            $f->append('',AppendMode::InPlace); same(true,$f->exists()); same('',$f->read());
+            try {
+                $f->append('',AppendMode::InPlace);
+            } catch (Throwable $failure) {
+                throw new RuntimeException('In-place append must create a missing regular file, even for empty content.',previous:$failure);
+            }
+            same(true,$f->exists()); same('',$f->read());
             clearstatcache(true); same(0600,fileperms($base.'/f')&0777);
             $f->write('base'); chmod($base.'/f',0640); clearstatcache(true);
             $inode=stat($base.'/f')['ino']; $old=$f->readStream();

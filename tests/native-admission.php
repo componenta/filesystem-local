@@ -136,8 +136,14 @@ namespace {
             // An uninitialized pool is definitively absent. Test the returned
             // value before indexing it, so a mutant cannot fail by warning.
             $device=\lstat($root)['dev'];
-            same(null,LocalFileLocks::inspect($ns,$root,$device));
-            same(null,LocalFileLocks::inspect($ns,$root,$device,true));
+            foreach ([false,true] as $hierarchical) {
+                try {
+                    $absent=LocalFileLocks::inspect($ns,$root,$device,$hierarchical);
+                } catch (Throwable $failure) {
+                    throw new RuntimeException('An absent lock pool must not cause an inspection error.',previous:$failure);
+                }
+                same(null,$absent);
+            }
             // The negative lookup optimization must not map failed stat of an
             // existing name to absence, even when the parent is enumerable.
             $missingProbe = $root.'/negative-lookup-probe';
