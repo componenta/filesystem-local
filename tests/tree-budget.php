@@ -2,6 +2,19 @@
 
 declare(strict_types=1);
 
+namespace Componenta\Filesystem\Local {
+    // Record the native copy limit independently of the size preflight.
+    // The syscall still reads and writes real descriptors.
+    function stream_copy_to_stream($from,$to,?int $length=null,int $offset=0): int|false
+    {
+        $GLOBALS['treeCopyLengths'][]=$length;
+        return $length===null
+            ?\stream_copy_to_stream($from,$to)
+            :\stream_copy_to_stream($from,$to,$length,$offset);
+    }
+}
+
+namespace {
 use Componenta\Filesystem\Exception\{SizeLimitExceededException, TraversalLimitExceededException};
 use Componenta\Filesystem\Memory\MemoryFilesystem;
 use Componenta\Filesystem\Local\WritableLocalFilesystem;
@@ -29,7 +42,9 @@ try {
         same('zero', $unlimited->file('source/0')->read());
         same("binary\0", $unlimited->file('source/sub/data')->read());
         $exact = new WritableLocalFilesystem($base, $factory, maxTreeEntries: 4);
+        $treeCopyLengths=[];
         $copy = $exact->directory('source')->copyTo(new StoragePath('target'));
+        same([null,null],$treeCopyLengths,'Unlimited copy uses native unbounded transfer.');
         same('zero', $copy->file('0')->read());
         same("binary\0", $copy->directory('sub')->file('data')->read());
         $moved = $copy->moveTo(new StoragePath('moved'));
@@ -45,7 +60,9 @@ try {
         same('zero', $unlimited->file('source/0')->read());
         same("binary\0", $unlimited->file('source/sub/data')->read());
         $byteExact = new WritableLocalFilesystem($base, $factory, maxTreeBytes: 11);
+        $treeCopyLengths=[];
         $byteCopy = $byteExact->directory('source')->copyTo(new StoragePath('byte-target'));
+        same([11,7],$treeCopyLengths,'Each native copy is capped by the remaining byte budget.');
         same('zero', $byteCopy->file('0')->read());
         same("binary\0", $byteCopy->directory('sub')->file('data')->read());
         // Moves/deletes do not copy file contents and do not consume the byte budget.
@@ -54,7 +71,9 @@ try {
         same(false, $unlimited->directory('byte-moved')->exists());
         $unlimited->directory('zero-tree')->create();
         $unlimited->file('zero-tree/empty')->write('');
+        $treeCopyLengths=[];
         $zero->directory('zero-tree')->copyTo(new StoragePath('zero-copy'))->deleteRecursively();
+        same([0],$treeCopyLengths,'Zero byte budget is passed to the actual copy.');
         $unlimited->directory('zero-tree')->deleteRecursively();
 
         // The configured ceiling also applies to portable imports and cannot
@@ -87,3 +106,4 @@ try {
     }
     printf("PASS tree budget: %d checks (%d stream factory variants)\n", $checks, count($factories));
 } finally { removeTree($base); }
+}

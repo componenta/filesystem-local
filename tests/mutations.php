@@ -12,6 +12,7 @@ return [
     ['tree-entry-budget','src/LocalTreeMutation.php','count($plan) >= $this->maxTreeEntries','count($plan) > $this->maxTreeEntries','tests/tree-budget.php'],
     ['tree-copy-byte-budget','src/LocalTreeMutation.php',"if (\$remaining !== null && \$stat['size'] > \$remaining) {","if (false) {",'tests/tree-budget.php'],
     ['tree-copy-byte-charge','src/LocalTreeMutation.php','$remaining -= $copied;','/* copy budget not charged */','tests/tree-budget.php'],
+    ['tree-copy-native-byte-limit','src/LocalTreeMutation.php','$copied = $remaining === null','$copied = $remaining !== null','tests/tree-budget.php'],
     ['tree-import-configured-byte-budget','src/LocalTreeMutation.php','if ($this->maxTreeBytes !== null) $maxBytes = min($maxBytes ?? $this->maxTreeBytes, $this->maxTreeBytes);','/* configured import ceiling ignored */','tests/tree-budget.php'],
     ['tree-aggregate-bytes','src/LocalTreeMutation.php',"\$remaining -= \$stat['size'];",'/* aggregate size not charged */','tests/tree-transfer.php'],
     ['recovery-marker-validation','src/LocalStagingRecovery.php',"|| @file_get_contents(\$marker, false, null, 0, strlen(\$signature) + 1) !== \$signature","/* ignore marker contents */",'tests/recovery.php'],
