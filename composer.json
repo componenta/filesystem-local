@@ -35,6 +35,7 @@
             "@php tests/durability.php",
             "@php tests/lock-wait.php",
             "@php tests/parallel.php",
+            "@php tests/atomic-reader.php",
             "@php tests/lock-contract.php",
             "@php tests/tree.php",
             "@php tests/recovery.php",
