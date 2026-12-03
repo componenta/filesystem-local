@@ -185,6 +185,19 @@ namespace {
             $length=4095-strlen($root)-1;
             same(4095,strlen($ns->nativePath(logicalLength($length))));
             rejects(InvalidPathException::class,static fn()=>$ns->nativePath(logicalLength($length+1)));
+            // Full logical address admission must still precede native
+            // traversal, even when its first component is absent or a file.
+            foreach (['missing','f','d'] as $prefix) {
+                foreach ([str_repeat('x',256),LocalNamespace::STAGING_PREFIX.'private'] as $invalidSuffix) {
+                    $invalidPath=new StoragePath($prefix.'/'.$invalidSuffix);
+                    rejects(InvalidPathException::class,static fn()=>$ns->nativePath($invalidPath));
+                    rejects(InvalidPathException::class,static fn()=>$ns->lookup($invalidPath));
+                }
+            }
+            rejects(InvalidPathException::class,static fn()=>$ns->lookup(logicalLength($length+1)));
+            // Root identity checks still precede invalid descendant admission.
+            statFault('lstat',$root,incrementedField('ino'),static fn()=>$ns->lookup(new StoragePath('missing/'.str_repeat('x',256))),UnsafeEntryException::class);
+            same(false,$fs->file('missing/valid')->exists());
             $stagingParentLength=4095-1-strlen(LocalStaging::PREFIX)-32-1-strlen(LocalStaging::MARKER);
             $longParent='/'.logicalLength($stagingParentLength-1)->value;
             same(4095,strlen(LocalStaging::pathFor($longParent.'/x').'/'.LocalStaging::MARKER));

@@ -61,15 +61,21 @@ final class LocalNamespace
     public function nativePath(StoragePath $path): string
     {
         if ($path->isRoot) return $this->root;
-        $native = $this->root;
-        if (strlen($native) + 1 + strlen($path->value) > 4095) throw new InvalidPathException('Native path exceeds Linux pathname limit.');
+        $this->nativeSegments($path);
+        return $this->root . '/' . $path->value;
+    }
+
+    /** @return list<string> Validated native components of a non-root address. */
+    private function nativeSegments(StoragePath $path): array
+    {
+        if (strlen($this->root) + 1 + strlen($path->value) > 4095) throw new InvalidPathException('Native path exceeds Linux pathname limit.');
         $segments = explode('/', $path->value);
         foreach ($segments as $segment) {
             if (strlen($segment) > 255 || str_starts_with($segment, self::STAGING_PREFIX)) {
                 throw new InvalidPathException('Unsupported native path component.');
             }
         }
-        return $native . '/' . $path->value;
+        return $segments;
     }
 
     /**
@@ -82,8 +88,7 @@ final class LocalNamespace
         $stat = $this->rootStat();
         $native = $this->root;
         if ($path->isRoot) return [$native, $stat];
-        $this->nativePath($path);
-        $segments = explode('/', $path->value);
+        $segments = $this->nativeSegments($path);
         foreach ($segments as $segment) {
             if (self::kind($stat) !== self::DIRECTORY) return null;
             $parent = $native;
@@ -491,8 +496,9 @@ final class LocalNamespace
         try {
             // Do not suppress errors from readdir. PHP's false result denotes EOF;
             // convert diagnostics to explicit failures even without an application handler.
+            $onWarning = static function (int $severity, string $message): never { throw new ReadException('Native directory enumeration failed.'); };
             while (true) {
-                set_error_handler(static function (int $severity, string $message): never { throw new ReadException('Native directory enumeration failed.'); }, E_WARNING);
+                set_error_handler($onWarning, E_WARNING);
                 try { $name = readdir($handle); } finally { restore_error_handler(); }
                 if ($name === false) break;
                 if ($name !== '.' && $name !== '..') yield $name;
