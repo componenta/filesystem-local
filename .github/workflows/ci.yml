@@ -100,6 +100,7 @@ jobs:
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/workloads.php 5
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/admission.php 5
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/read-iterator.php 5
+          XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/wide-tree.php 100000 3
       - uses: actions/upload-artifact@v4
         if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
         with:
@@ -108,6 +109,7 @@ jobs:
             .coverage/workloads.json
             .coverage/admission.json
             .coverage/read-iterator.json
+            .coverage/wide-tree.json
           include-hidden-files: true
           if-no-files-found: error
 
