@@ -13,7 +13,14 @@ namespace Componenta\Filesystem\Local {
     function unlink(string $path): bool
     {
         if (isset($GLOBALS['batchUnlinkFailAt']) && ++$GLOBALS['batchUnlinkCalls'] === $GLOBALS['batchUnlinkFailAt']) return false;
-        return \unlink($path);
+        $result = \unlink($path);
+        // Model a runtime configuration change immediately after the first
+        // successful namespace mutation, without simulating deletion.
+        if ($result && ($GLOBALS['batchChangePcreAfterUnlink'] ?? false)) {
+            $GLOBALS['batchChangePcreAfterUnlink'] = false;
+            ini_set('pcre.backtrack_limit','0');
+        }
+        return $result;
     }
 }
 
@@ -81,6 +88,27 @@ namespace {
             fails(WriteException::class, static fn() => $batched->directory('tree')->deleteRecursively());
             same([], $batchEvents); same(3, count(scandir($base.'/tree/sub'))-2);
             unset($batchUnlinkFailAt); $atomic->directory('tree')->deleteRecursively();
+            // All logical synchronization addresses must be admitted before
+            // the first deletion. A later PCRE failure must not interrupt
+            // synchronization or leave a dirty parent without a typed result.
+            foreach([$strict,$batched] as $storage){
+                $create();$batchEvents=[];
+                $oldLimit=ini_get('pcre.backtrack_limit');
+                $tree=$storage->directory('tree');
+                $batchChangePcreAfterUnlink=true;
+                $failure=null;
+                try{$tree->deleteRecursively();}
+                catch(Throwable $e){$failure=$e::class.': '.$e->getMessage();}
+                finally{
+                    $batchChangePcreAfterUnlink=false;
+                    if($oldLimit!==false)ini_set('pcre.backtrack_limit',$oldLimit);
+                }
+                same(null,$failure,'No fallible path derivation after removal has begun.');
+                same(false,$tree->exists());
+                same($storage===$strict
+                    ?[$base.'/tree/sub',$base.'/tree/sub',$base.'/tree/sub',$base.'/tree',$base.'/tree',$base.'/tree',$base]
+                    :[$base.'/tree/sub',$base.'/tree',$base],$batchEvents);
+            }
             // The alternative policy does not enable fsync in Atomic mode.
             $create(); $batchEvents = [];
             (new WritableLocalFilesystem($base, $factory, treeDeletionSyncMode: TreeDeletionSyncMode::PerParent))->directory('tree')->deleteRecursively();
