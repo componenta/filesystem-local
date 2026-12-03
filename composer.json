@@ -61,7 +61,11 @@
         "mutate:report": "@php .ci/filesystem/tests/Tools/mutation-auto-report.php .",
         "benchmark:workloads": "@php benchmarks/workloads.php",
         "benchmark:admission": "@php benchmarks/admission.php",
-        "benchmark:read-iterator": "@php benchmarks/read-iterator.php"
+        "benchmark:read-iterator": "@php benchmarks/read-iterator.php",
+        "test:differential:stress": [
+            "@putenv COMPONENTA_DIFFERENTIAL_STRESS=1",
+            "@php tests/differential.php"
+        ]
     },
     "extra": {
         "branch-alias": {

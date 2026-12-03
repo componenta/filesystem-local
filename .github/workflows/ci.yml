@@ -55,6 +55,9 @@ jobs:
       - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: composer test
       - run: composer analyse
+      - name: Extended model-based differential verification
+        if: matrix.php == '8.5'
+        run: COMPONENTA_DIFFERENTIAL_STRESS=1 XDEBUG_MODE=off php tests/differential.php
 
       - name: Measure executable line coverage
         if: matrix.php == '8.4'
