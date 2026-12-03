@@ -40,6 +40,7 @@
             "@php tests/recovery.php",
             "@php tests/append.php",
             "@php tests/namespace-sync.php",
+            "@php tests/precommit-path.php",
             "@php tests/tree-budget.php",
             "@php tests/tree-delete-sync.php",
             "@php tests/striped-locks.php",
