@@ -10,7 +10,7 @@ return [
     ['hierarchical-ancestor-lock','src/LocalFileLocks.php','$mode = $i === $last ? LOCK_EX : LOCK_SH;','$mode = LOCK_EX;','tests/hierarchy-contract.php'],
     ['staging-file-sync','src/LocalStagedFile.php','if ($this->publicationMode === FilePublicationMode::Synced) LocalSync::resource($handle, false);','/* file sync skipped */','tests/durability.php'],
     ['tree-entry-budget','src/LocalTreeMutation.php','count($plan) >= $this->maxTreeEntries','count($plan) > $this->maxTreeEntries','tests/tree-budget.php'],
-    ['tree-copy-byte-budget','src/LocalTreeMutation.php',"\$stat['size'] > \$remaining","false",'tests/tree-budget.php'],
+    ['tree-copy-byte-budget','src/LocalTreeMutation.php',"if (\$remaining !== null && \$stat['size'] > \$remaining) {","if (false) {",'tests/tree-budget.php'],
     ['tree-copy-byte-charge','src/LocalTreeMutation.php','$remaining -= $copied;','/* copy budget not charged */','tests/tree-budget.php'],
     ['tree-import-configured-byte-budget','src/LocalTreeMutation.php','if ($this->maxTreeBytes !== null) $maxBytes = min($maxBytes ?? $this->maxTreeBytes, $this->maxTreeBytes);','/* configured import ceiling ignored */','tests/tree-budget.php'],
     ['tree-aggregate-bytes','src/LocalTreeMutation.php',"\$remaining -= \$stat['size'];",'/* aggregate size not charged */','tests/tree-transfer.php'],
