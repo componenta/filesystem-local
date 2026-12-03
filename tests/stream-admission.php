@@ -57,6 +57,42 @@ try{
             fails(InvalidArgumentException::class,$operation);
             same($before,$probe->calls);
         }
+        // Neither the returned source cursor nor the facade may open the
+        // native resource before iteration begins. Abandoning a suspended
+        // read must release exactly its own resource.
+        foreach ([
+            static fn()=>$file->readChunks(1,2),
+            static fn()=>$file->readLines(2,2),
+            static fn()=>$file->getIterator()->withMode(\Componenta\Filesystem\FileReadMode::Chunks)->withChunkSize(1)->getIterator(),
+        ] as $makeCursor) {
+            $before=$probe->calls;
+            $idle=$makeCursor();
+            same($before,$probe->calls);
+            unset($idle);
+            same($before,$probe->calls);
+            $cursor=$makeCursor();
+            $cursor->rewind();
+            same($before+1,$probe->calls);
+            same(true,is_resource($probe->resource));
+            same(0,$cursor->key());
+            unset($cursor);
+            same(false,is_resource($probe->resource));
+            same(0,NativeStream::$openCount);
+        }
+        // Admission failures are still lazy and close the opened native
+        // descriptor before reaching the caller.
+        $probe->mode='unreadable';
+        foreach ([static fn()=>$file->readChunks(1,2),static fn()=>$file->readLines(2,2)] as $makeCursor) {
+            $before=$probe->calls;
+            $cursor=$makeCursor();
+            same($before,$probe->calls);
+            $error=fails(ReadException::class,static fn()=>$cursor->rewind());
+            same('Expected a seekable read-only stream at byte zero.',$error->getMessage());
+            same($before+1,$probe->calls);
+            same(false,is_resource($probe->resource));
+            unset($cursor);
+        }
+        $probe->mode='ok';
         same(['x',"\n"],iterator_to_array($file->readChunks(1,2),false));
         same(["x\n"],iterator_to_array($file->readLines(2,2),false));
         same('', $file->readRange(0,0));
