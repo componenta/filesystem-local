@@ -74,6 +74,7 @@ namespace {
                     same($before,paths($dir));
                     foreach([
                         [EntryAlreadyExistsException::class,static fn()=>$dir->createFiles([['new','x'],['existing','y']])],
+                        [EntryAlreadyExistsException::class,static fn()=>$dir->createFiles([['existing','overwrite'],['new','x']])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new','x'],['new','y']])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([['new',null]])],
                         [InvalidArgumentException::class,static fn()=>$dir->createFiles([null])],
@@ -117,6 +118,13 @@ namespace {
                         same(false,$dir->file('new')->exists());
                     } finally { unlink($batchObservedParent.'/hard'); }
                     same('old',$dir->file('existing')->read());
+                    // Packed columns preserve exact association and publication
+                    // order for Unicode, numeric names and binary/empty data.
+                    $mixed=[['é',"é\0"],['😀',''],['01',"\xff"],['-0','0']];
+                    $dir->createFiles($mixed,maxEntries:4,maxBytes:5);
+                    foreach($mixed as [$name,$bytes])same($bytes,$dir->file($name)->read());
+                    foreach($mixed as [$name,$bytes])$dir->file($name)->delete();
+                    same($before,paths($dir));
                     // Input is completely consumed before admission, even on failure.
                     $broken=(static function():Generator {yield ['new','x'];throw new RuntimeException('input failed');})();
                     fails(RuntimeException::class,static fn()=>$dir->createFiles($broken));

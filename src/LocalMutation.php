@@ -78,42 +78,49 @@ final readonly class LocalMutation
         if ($maxEntries < 1 || ($maxBytes !== null && $maxBytes < 0)) {
             throw new \InvalidArgumentException('Invalid batch creation budget.');
         }
-        $plan = [];
+        // Packed columns retain input order without allocating a tuple
+        // hash table per entry. The name index points into the path column.
+        $paths = $nativePaths = $contents = [];
         $requested = [];
         $remaining = $maxBytes;
         foreach ($files as $item) {
-            if (count($plan) >= $maxEntries) throw new TraversalLimitExceededException('File creation batch entry budget exceeded.');
+            if (count($paths) >= $maxEntries) throw new TraversalLimitExceededException('File creation batch entry budget exceeded.');
             [$name, $content] = self::batchItem($item);
             $path = $directory->join($name);
             $native = $this->namespace->nativePath($path);
             $key = '/' . $name;
             if (isset($requested[$key])) throw new \InvalidArgumentException('Duplicate batch filename.');
-            $requested[$key] = $path;
+            $requested[$key] = count($paths);
             if ($remaining !== null) {
                 $size = strlen($content);
                 if ($size > $remaining) throw new SizeLimitExceededException('File creation batch byte budget exceeded.');
                 $remaining -= $size;
             }
-            $plan[] = [$path, $native, $content];
+            $paths[] = $path;
+            $nativePaths[] = $native;
+            $contents[] = $content;
         }
-        if ($plan === []) return;
+        if ($paths === []) return;
 
         // Exclusive directory/subtree admission prevents all cooperating
         // changes to the candidate names until the last publication finishes.
-        $this->locked(function () use ($directory, $plan, $requested): void {
+        $this->locked(function () use ($directory, $paths, $nativePaths, $contents, $requested): void {
             [$parent] = $this->namespace->requireEntry($directory, true);
             // One complete scan proves absence for every requested name. Do
             // not cache unrelated names or reuse this observation after unlock.
             foreach ($this->namespace->names($parent) as $name) {
-                $occupied = $requested['/' . $name] ?? null;
-                if ($occupied === null) continue;
+                $index = $requested['/' . $name] ?? null;
+                if ($index === null) continue;
+                $occupied = $paths[$index];
                 if ($this->namespace->lookup($occupied) === null) {
                     throw new ReadException('Batch destination changed during admission.');
                 }
                 throw new EntryAlreadyExistsException('Batch destination already exists: ' . $occupied->value);
             }
             $completed = 0;
-            foreach ($plan as [$path, $native, $content]) {
+            foreach ($paths as $index => $path) {
+                $native = $nativePaths[$index];
+                $content = $contents[$index];
                 $staged = null;
                 try {
                     $staged = new LocalStagedFile($native, $this->publicationMode);
