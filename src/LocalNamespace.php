@@ -61,21 +61,15 @@ final class LocalNamespace
     public function nativePath(StoragePath $path): string
     {
         if ($path->isRoot) return $this->root;
-        $this->nativeSegments($path);
-        return $this->root . '/' . $path->value;
-    }
-
-    /** @return list<string> Validated native components of a non-root address. */
-    private function nativeSegments(StoragePath $path): array
-    {
-        if (strlen($this->root) + 1 + strlen($path->value) > 4095) throw new InvalidPathException('Native path exceeds Linux pathname limit.');
+        $native = $this->root;
+        if (strlen($native) + 1 + strlen($path->value) > 4095) throw new InvalidPathException('Native path exceeds Linux pathname limit.');
         $segments = explode('/', $path->value);
         foreach ($segments as $segment) {
             if (strlen($segment) > 255 || str_starts_with($segment, self::STAGING_PREFIX)) {
                 throw new InvalidPathException('Unsupported native path component.');
             }
         }
-        return $segments;
+        return $native . '/' . $path->value;
     }
 
     /**
@@ -88,7 +82,8 @@ final class LocalNamespace
         $stat = $this->rootStat();
         $native = $this->root;
         if ($path->isRoot) return [$native, $stat];
-        $segments = $this->nativeSegments($path);
+        $this->nativePath($path);
+        $segments = explode('/', $path->value);
         foreach ($segments as $segment) {
             if (self::kind($stat) !== self::DIRECTORY) return null;
             $parent = $native;
