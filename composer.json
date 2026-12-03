@@ -22,6 +22,7 @@
     },
     "scripts": {
         "test": [
+            "@php tests/admission-outcomes.php",
             "@php tests/staging-boundaries.php",
             "@php tests/native-admission.php",
             "@php tests/enumeration.php",
