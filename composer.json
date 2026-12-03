@@ -64,6 +64,7 @@
         "benchmark:admission": "@php benchmarks/admission.php",
         "benchmark:read-iterator": "@php benchmarks/read-iterator.php",
         "benchmark:wide-tree": "@php benchmarks/wide-tree.php",
+        "benchmark:namespace": "@php benchmarks/namespace.php",
         "test:differential:stress": [
             "@putenv COMPONENTA_DIFFERENTIAL_STRESS=1",
             "@php tests/differential.php"
