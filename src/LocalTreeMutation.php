@@ -249,9 +249,11 @@ final readonly class LocalTreeMutation
     public function move(StoragePath $source, StoragePath $destination): void
     {
         [$target, $root] = $this->transferPlan($source, $destination);
+        $parents = $this->publicationMode === FilePublicationMode::Synced
+            ? LocalSync::moveParents($source, $destination) : null;
         if (!@rename($root, $target)) throw new WriteException('Cannot move local directory.');
-        if ($this->publicationMode === FilePublicationMode::Synced) {
-            LocalSync::afterMove($this->namespace, $source, $destination, true);
+        if ($parents !== null) {
+            LocalSync::afterMove($this->namespace, $destination, $parents, true);
         }
     }
 

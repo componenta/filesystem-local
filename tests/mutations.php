@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    ['move-parent-admission-before-rename','src/LocalMutation.php','? LocalSync::moveParents($source, $destination) : null;','? null : null;','tests/precommit-path.php'],
     ['delete-parent-admission-before-commit','src/LocalMutation.php',"? (\$path->parent ?? throw new \\LogicException('Cannot delete the storage root.')) : null;","? null : null;",'tests/precommit-path.php'],
     ['create-overwrites','src/LocalMutation.php','if ($entry !== null && $mode === WriteMode::Create)','if (false)','tests/write.php'],
     ['replace-creates','src/LocalMutation.php','if ($entry === null && $mode === WriteMode::Replace)','if (false)','tests/write.php'],

@@ -57,15 +57,27 @@ final class LocalSync
         }
     }
 
-    /** Synchronize the renamed directory (if any), destination parent, then source parent. */
+    /** Resolve both logical parents before rename, while failure is still noncommitting.
+     * @return array{StoragePath, StoragePath}
+     */
+    public static function moveParents(StoragePath $source, StoragePath $destination): array
+    {
+        return [
+            $source->parent ?? throw new \LogicException('Cannot move the storage root.'),
+            $destination->parent ?? throw new \LogicException('Cannot replace the storage root.'),
+        ];
+    }
+
+    /** Synchronize the renamed directory (if any), destination parent, then source parent.
+     * @param array{StoragePath, StoragePath} $parents Previously admitted source/destination parents.
+     */
     public static function afterMove(
         LocalNamespace $namespace,
-        StoragePath $source,
         StoragePath $destination,
+        array $parents,
         bool $directory,
     ): void {
-        $sourceParent = $source->parent ?? throw new \LogicException('Cannot move the storage root.');
-        $destinationParent = $destination->parent ?? throw new \LogicException('Cannot replace the storage root.');
+        [$sourceParent, $destinationParent] = $parents;
         if ($directory) self::namespaceDirectory($namespace, $destination, 1, true);
         self::namespaceDirectory($namespace, $destinationParent, 1, true);
         if ($sourceParent->value !== $destinationParent->value) {

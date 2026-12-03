@@ -274,9 +274,11 @@ final readonly class LocalMutation
             [$native] = $this->namespace->requireEntry($source, false);
             [$target, $existing] = $this->namespace->target($destination);
             if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
+            $parents = $this->publicationMode === FilePublicationMode::Synced
+                ? LocalSync::moveParents($source, $destination) : null;
             if (!@rename($native, $target)) throw new WriteException('Cannot move local file.');
-            if ($this->publicationMode === FilePublicationMode::Synced) {
-                LocalSync::afterMove($this->namespace, $source, $destination, false);
+            if ($parents !== null) {
+                LocalSync::afterMove($this->namespace, $destination, $parents, false);
             }
         }, $source, $destination);
     }
