@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 return [
-    ['read-race-preopen-identity','src/LocalNamespace.php','|| !self::sameEntry($before, $actual) || !self::sameEntry($after, $actual))','|| !self::sameEntry($after, $actual))','tests/atomic-reader.php'],
+    ['read-race-preopen-identity','src/LocalNamespace.php',"if (\$actual === false || self::kind(\$actual) !== self::FILE || \$actual['nlink'] !== 1 || !self::sameEntry(\$before, \$actual) || !self::sameEntry(\$after, \$actual))","if (\$actual === false || self::kind(\$actual) !== self::FILE || \$actual['nlink'] !== 1 || !self::sameEntry(\$after, \$actual))",'tests/atomic-reader.php'],
     ['move-parent-admission-before-rename','src/LocalMutation.php','? LocalSync::moveParents($source, $destination) : null;','? null : null;','tests/precommit-path.php'],
     ['delete-parent-admission-before-commit','src/LocalMutation.php',"? (\$path->parent ?? throw new \\LogicException('Cannot delete the storage root.')) : null;","? null : null;",'tests/precommit-path.php'],
     ['create-overwrites','src/LocalMutation.php','if ($entry !== null && $mode === WriteMode::Create)','if (false)','tests/write.php'],
