@@ -383,12 +383,18 @@ final readonly class LocalMutation
                 foreach ($this->namespace->names($native) as $name) {
                     throw new DirectoryNotEmptyException('Directory is not empty.');
                 }
+            }
+            // Parent derivation can fail even for an already admitted handle
+            // (e.g. changed PCRE limits). Resolve it before the native mutation,
+            // but after the existing nonempty-directory check.
+            $parent = $this->publicationMode === FilePublicationMode::Synced
+                ? ($path->parent ?? throw new \LogicException('Cannot delete the storage root.')) : null;
+            if ($directory) {
                 if (!@rmdir($native)) throw new WriteException('Cannot delete local directory.');
             } elseif (!@unlink($native)) {
                 throw new WriteException('Cannot delete local file.');
             }
-            if ($this->publicationMode === FilePublicationMode::Synced) {
-                $parent = $path->parent ?? throw new \LogicException('Cannot delete the storage root.');
+            if ($parent !== null) {
                 LocalSync::namespaceDirectory($this->namespace, $parent, 1, true);
             }
         }, ...($directory ? $this->treePaths($path) : [$path]));
