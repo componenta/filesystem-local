@@ -3,9 +3,15 @@
 declare(strict_types=1);
 
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, InvalidPathException};
+use Componenta\Filesystem\StoragePath;
 use Componenta\Filesystem\Local\{FileMutationLockMode, FilePublicationMode, WritableLocalFilesystem};
 
 require __DIR__.'/bootstrap.php';
+// Exercise the interpreter path as well as native I/O. Disable PCRE JIT
+// before compiling any StoragePath regex, so a small backtracking limit can
+// distinguish the empty root from a nonempty logical parent.
+$originalJit=ini_get('pcre.jit');
+ini_set('pcre.jit','0');
 
 $base=sys_get_temp_dir().'/componenta-precommit-path-'.bin2hex(random_bytes(12));
 mkdir($base,0700);
@@ -48,5 +54,37 @@ try{
             }finally{removeTree($root);}
         }
     }
+    // With hierarchical locking the source parent is not otherwise
+    // resolved as a StoragePath. Find a budget that admits the destination
+    // root but rejects the nonempty source parent, without relying on a
+    // version-specific PCRE step count.
+    $root=$base.'/move';mkdir($root,0700);
+    $fs=new WritableLocalFilesystem($root,$factories[0],publicationMode:FilePublicationMode::Synced,fileMutationLockMode:FileMutationLockMode::Hierarchical);
+    $fs->directory('source')->create();
+    $file=$fs->file('source/f');$file->write('data');
+    $destination=new StoragePath('target');
+    $limit=ini_get('pcre.backtrack_limit');$selected=null;$failure=null;
+    try{
+        foreach(['1','2','3','4','5','8'] as $candidate){
+            if(ini_set('pcre.backtrack_limit',$candidate)===false)continue;
+            try{new StoragePath();}catch(InvalidPathException){continue;}
+            try{new StoragePath('source');}catch(InvalidPathException){$selected=$candidate;break;}
+        }
+        if($selected!==null){
+            try{$file->moveTo($destination);$failure='success';}
+            catch(Throwable $e){$failure=$e::class;}
+        }
+    }finally{if($limit!==false)ini_set('pcre.backtrack_limit',$limit);}
+    if($selected!==null){
+        same(InvalidPathException::class,$failure);
+        same(true,$file->exists(),'Failed source parent admission must precede rename.');
+        same('data',$file->read());
+        same(false,$fs->file($destination)->exists());
+        $file->moveTo($destination);
+        same('data',$fs->file($destination)->read());
+    }else{
+        echo "NOTE: no asymmetric PCRE admission budget on this runtime.\n";
+    }
+    removeTree($root);
     printf("PASS precommit path admission: %d checks\n",$checks);
-}finally{removeTree($base);}
+ }finally{if($originalJit!==false)ini_set('pcre.jit',$originalJit);removeTree($base);}
