@@ -13,7 +13,13 @@ namespace Componenta\Filesystem\Local {
 
     function mkdir(string $path, int $permissions = 0777, bool $recursive = false): bool
     {
-        return $path === ($GLOBALS['namespaceMkdirFail'] ?? null) ? false : \mkdir($path, $permissions, $recursive);
+        if ($path === ($GLOBALS['namespaceMkdirFail'] ?? null)) return false;
+        $result = \mkdir($path, $permissions, $recursive);
+        if ($result && $path === ($GLOBALS['namespaceChangePcreAfterMkdir'] ?? null)) {
+            unset($GLOBALS['namespaceChangePcreAfterMkdir']);
+            ini_set('pcre.backtrack_limit','0');
+        }
+        return $result;
     }
 
     function rename(string $from, string $to): bool
@@ -112,6 +118,44 @@ namespace {
             }
             $namespaceEvents = []; $namespaceMkdirFail = $base.'/a/no';
             fails(WriteException::class, static fn() => $synced->directory('a/no')->create()); same([], $namespaceEvents); unset($namespaceMkdirFail);
+
+            // Synchronization must use parent addresses admitted before mkdir.
+            // Simulate a runtime validation failure after real native creation.
+            foreach([false,true] as $exclusive){
+                $name=$exclusive?'exclusive-precommit':'ordinary-precommit';
+                $directory=$synced->directory('a/'.$name);
+                $oldLimit=ini_get('pcre.backtrack_limit');
+                $namespaceEvents=[];$namespaceChangePcreAfterMkdir=$base.'/a/'.$name;
+                $failure=null;
+                try{$exclusive?$directory->createExclusive():$directory->create();}
+                catch(Throwable $e){$failure=$e::class.': '.$e->getMessage();}
+                finally{
+                    unset($namespaceChangePcreAfterMkdir);
+                    if($oldLimit!==false)ini_set('pcre.backtrack_limit',$oldLimit);
+                }
+                same(null,$failure,'No fallible parent derivation after successful mkdir.');
+                same(true,$directory->exists());
+                same([$base.'/a/'.$name,$base.'/a'],$namespaceEvents);
+                $atomic->directory('a/'.$name)->delete();
+            }
+            // The first recursive creation must be synchronized even when
+            // the next child's admission fails. Preserve partial progress.
+            $directory=$synced->directory('a/partial-precommit/deep');
+            $oldLimit=ini_get('pcre.backtrack_limit');
+            $namespaceEvents=[];$namespaceChangePcreAfterMkdir=$base.'/a/partial-precommit';
+            try{
+                $error=fails(PartialDirectoryCreationException::class,static fn()=>$directory->create(true));
+            }finally{
+                unset($namespaceChangePcreAfterMkdir);
+                if($oldLimit!==false)ini_set('pcre.backtrack_limit',$oldLimit);
+            }
+            same(1,$error->createdEntries);
+            same('a/partial-precommit/deep',$error->failedPath->value);
+            same(true,$error->getPrevious() instanceof \Componenta\Filesystem\Exception\InvalidPathException);
+            same([$base.'/a/partial-precommit',$base.'/a'],$namespaceEvents);
+            same(true,$atomic->directory('a/partial-precommit')->exists());
+            same(false,$directory->exists());
+            $atomic->directory('a/partial-precommit')->delete();
 
             // Directory moves also sync the moved directory; old contents are not recursively fsynced.
             $atomic->directory('a/tree/sub')->create(true); $atomic->file('a/tree/sub/file')->write('content');
