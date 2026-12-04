@@ -30,15 +30,14 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 ## Development and verification
 
-The production Composer manifest declares intended stable version ranges. No stable dependency installation is claimed. To test against the currently reviewed source commits, create separate checkouts at:
+The production Composer manifest declares intended stable version ranges. Stable registry-only installation has not been verified. Reproduce the tested development environment using the exact checkout revisions and path-repository commands in [the CI workflow](.github/workflows/ci.yml). That workflow is the authoritative dependency-revision list:
 
-- `componenta/filesystem`: `65a22d110db338eef8569e6c23808d3a22b7b113`
-- `componenta/stream-reader`: `d9b97e92c5ab8b88864d200c6a3cde7c945a270c`
-- `componenta/resource-stream-writer`: `1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e`
+- `componenta/filesystem`, `componenta/stream-reader` and `componenta/resource-stream-writer`: runtime dependencies.
+- `componenta/filesystem-memory`: development-only dependency for cross-adapter contracts.
 
-Use a disposable development checkout, configure explicit path repositories with `1.0.x-dev` versions for these dependencies, and change the three requirements to `1.0.x-dev` in that test root only. Run `composer update --no-plugins --no-scripts` and `composer test`. See `.github/workflows/ci.yml` for reproducible checkout and install steps. The test runner always exercises real Linux filesystem operations and a native-resource test stream factory; it also exercises the real Guzzle factory when installed. Run unprivileged to enable the permission-specific tests.
+Use a disposable checkout, configure the four explicit path repositories as shown in CI, and change only that test root's requirements to the declared development versions (Memory remains a development requirement). Run `composer update --no-plugins --no-scripts`, `composer test` and `composer analyse`. Run the Linux tests unprivileged to exercise permission-specific failures. CI verifies the native-resource test stream factory and the installed Guzzle PSR-17 factory on PHP 8.4 and 8.5.
 
-The local offline fixture does not establish a Composer installation or Guzzle compatibility. See [verification](docs/verification.md) for executed tests and limits.
+Offline test doubles are not evidence of registry installation or Guzzle compatibility. See [verification](docs/verification.md) for the recorded CI results and limitations.
 
 ## Writable storage
 
@@ -147,7 +146,7 @@ This mode protects each requested logical path exclusively and its proper ancest
 
 `WritableLocalFile` implements the core `ConditionalStreamWritableFileInterface`; `writeStreamWithMode` uses the ordinary locked write protocol. Use `FileTransfer::copy($source, $destination)` to transfer contents without overwrite between Local, Memory, and other capable adapters. An explicit `Replace` or `Upsert` can be requested for copy. `FileTransfer::move` copies with Create and deletes only after copy and source-stream cleanup succeed. This is not a transaction; callers must provide exclusive control of both endpoints and choose sufficient destination durability. Use same-storage `moveTo` for native rename semantics. Cross-storage transfer does not preserve metadata.
 
-The cross-adapter test requires the pinned Memory development fixture (`0f38ec06a4bae07612de7ea6e78c1121234765b5`); CI checks it out and installs it as an explicit path repository. It is not a runtime dependency of Local.
+The cross-adapter tests require the Memory development fixture pinned in [the CI workflow](.github/workflows/ci.yml). CI checks it out and installs it through an explicit path repository. Memory is not a runtime dependency of Local.
 
 ## Cross-storage directory trees
 
