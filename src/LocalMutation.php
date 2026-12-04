@@ -332,9 +332,10 @@ final readonly class LocalMutation
         $this->locked(function () use ($path): void {
             [$target, $existing] = $this->namespace->target($path);
             if ($existing !== null) throw new EntryAlreadyExistsException('Destination already exists.');
+            $parent = $this->publicationMode === FilePublicationMode::Synced
+                ? ($path->parent ?? throw new \LogicException('Cannot create the storage root.')) : null;
             if (!@mkdir($target, 0700)) throw new WriteException('Cannot exclusively create local directory.');
-            if ($this->publicationMode === FilePublicationMode::Synced) {
-                $parent = $path->parent ?? throw new \LogicException('Cannot create the storage root.');
+            if ($parent !== null) {
                 LocalSync::namespaceDirectory($this->namespace, $path, 1, true);
                 LocalSync::namespaceDirectory($this->namespace, $parent, 1, true);
             }
@@ -350,14 +351,17 @@ final readonly class LocalMutation
             $missing = [];
             $current = $path;
             while (($entry = $this->namespace->lookup($current)) === null) {
-                $missing[] = $current;
-                $current = $current->parent ?? throw new InvalidOperationException('Storage root is missing.');
+                $parent = $current->parent ?? throw new InvalidOperationException('Storage root is missing.');
+                // Preserve the admitted parent for post-creation synchronization.
+                $missing[] = [$current, $parent];
+                $current = $parent;
                 if (!$recursive) break;
             }
             $this->namespace->requireEntry($current, true);
             $created = 0;
             $total = count($missing);
-            foreach (array_reverse($missing) as $child) {
+            for ($i = $total - 1; $i >= 0; --$i) {
+                [$child, $parent] = $missing[$i];
                 try {
                     [$target] = $this->namespace->target($child);
                     if (!@mkdir($target, 0700)) throw new WriteException('Cannot create local directory.');
@@ -367,7 +371,6 @@ final readonly class LocalMutation
                 }
                 ++$created;
                 if ($this->publicationMode === FilePublicationMode::Synced) {
-                    $parent = $child->parent ?? throw new \LogicException('Cannot create the storage root.');
                     LocalSync::namespaceDirectory($this->namespace, $child, $created, $created === $total);
                     LocalSync::namespaceDirectory($this->namespace, $parent, $created, $created === $total);
                 }
