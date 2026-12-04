@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    ['tree-sync-group-transition','src/LocalTreeMutation.php','!$path->isDirectChildOf($parent)','false','tests/delete-model.php'],
+    ['tree-sync-parent-switch','src/LocalTreeMutation.php','$parent = $syncParents[$i] ?? $parent;','$parent = $parent ?? ($syncParents[$i] ?? null);','tests/delete-model.php'],
     ['mkdir-parent-preflight','src/LocalMutation.php',"if (\$parent !== null) {\n                LocalSync::namespaceDirectory(\$this->namespace, \$path, 1, true);","if (\$parent !== null) {\n                \$parent = \$path->parent ?? throw new \\LogicException('Cannot create the storage root.');\n                LocalSync::namespaceDirectory(\$this->namespace, \$path, 1, true);",'tests/namespace-sync.php'],
     ['recursive-mkdir-parent-preflight','src/LocalMutation.php',"LocalSync::namespaceDirectory(\$this->namespace, \$child, \$created, \$created === \$total);","\$parent = \$child->parent ?? throw new \\LogicException('Cannot create the storage root.');\n                    LocalSync::namespaceDirectory(\$this->namespace, \$child, \$created, \$created === \$total);",'tests/namespace-sync.php'],
     ['tree-sync-parent-preflight','src/LocalTreeMutation.php','$parent = $syncParents[$i] ?? $parent;',"\$parent = \$synced ? (\$path->parent ?? throw new \\LogicException('Cannot delete the storage root.')) : null;",'tests/tree-delete-sync.php'],

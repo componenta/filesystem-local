@@ -44,6 +44,7 @@
             "@php tests/precommit-path.php",
             "@php tests/tree-budget.php",
             "@php tests/tree-delete-sync.php",
+            "@php tests/delete-model.php",
             "@php tests/striped-locks.php",
             "@php tests/striped-lock-contract.php",
             "@php tests/prepared-write.php",
