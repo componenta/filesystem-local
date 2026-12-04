@@ -69,6 +69,7 @@
         "benchmark:wide-tree": "@php benchmarks/wide-tree.php",
         "benchmark:namespace": "@php benchmarks/namespace.php",
         "benchmark:batch-plan": "@php benchmarks/batch-plan.php",
+        "benchmark:sync-deletion": "@php benchmarks/sync-deletion.php",
         "test:differential:stress": [
             "@putenv COMPONENTA_DIFFERENTIAL_STRESS=1",
             "@php tests/differential.php"
