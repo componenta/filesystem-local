@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 return [
+    ['tree-sync-parent-preflight','src/LocalTreeMutation.php','$parent = $syncParents[$i] ?? $parent;',"\$parent = \$synced ? (\$path->parent ?? throw new \\LogicException('Cannot delete the storage root.')) : null;",'tests/tree-delete-sync.php'],
     ['read-race-preopen-identity','src/LocalNamespace.php',"if (\$actual === false || self::kind(\$actual) !== self::FILE || \$actual['nlink'] !== 1 || !self::sameEntry(\$before, \$actual) || !self::sameEntry(\$after, \$actual))","if (\$actual === false || self::kind(\$actual) !== self::FILE || \$actual['nlink'] !== 1 || !self::sameEntry(\$after, \$actual))",'tests/atomic-reader.php'],
     ['move-parent-admission-before-rename','src/LocalMutation.php','? LocalSync::moveParents($source, $destination) : null;','? null : null;','tests/precommit-path.php'],
     ['delete-parent-admission-before-commit','src/LocalMutation.php',"? (\$path->parent ?? throw new \\LogicException('Cannot delete the storage root.')) : null;","? null : null;",'tests/precommit-path.php'],

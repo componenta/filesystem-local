@@ -264,14 +264,29 @@ final readonly class LocalTreeMutation
         [$root, $plan] = $this->plan($source);
         $prefixLength = strlen($source->value);
         $synced = $this->publicationMode === FilePublicationMode::Synced;
+        $syncParents = [];
+        if ($synced) {
+            // Validate every synchronization address before the first removal.
+            // Reverse breadth-first sibling groups share one parent object.
+            // Retain a parent only at the start of each group, not per file.
+            $parent = null;
+            for ($i = count($plan) - 1; $i >= 0; --$i) {
+                $path = $plan[$i][0];
+                if ($parent === null || !$path->isDirectChildOf($parent)) {
+                    $parent = $path->parent ?? throw new \LogicException('Cannot delete the storage root.');
+                    $syncParents[$i] = $parent;
+                }
+            }
+        }
         $removed = 0;
+        $parent = null;
         $pendingParent = null;
         // Reverse breadth-first plan: siblings are contiguous and every child
         // is removed before its parent. Only one parent can be dirty at a time.
         for ($i = count($plan) - 1; $i >= 0; --$i) {
             [$path, $directory] = $plan[$i];
             $native = $root . substr($path->value, $prefixLength);
-            $parent = $synced ? ($path->parent ?? throw new \LogicException('Cannot delete the storage root.')) : null;
+            $parent = $syncParents[$i] ?? $parent;
             if ($pendingParent !== null && $parent !== null && !$pendingParent->equals($parent)) {
                 LocalSync::namespaceDirectory($this->namespace, $pendingParent, $removed, false);
                 $pendingParent = null;
