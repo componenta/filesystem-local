@@ -39,6 +39,7 @@
             "@php tests/lock-contract.php",
             "@php tests/tree.php",
             "@php tests/recovery.php",
+            "@php tests/pool-recovery.php",
             "@php tests/append.php",
             "@php tests/namespace-sync.php",
             "@php tests/precommit-path.php",
