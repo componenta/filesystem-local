@@ -8,16 +8,34 @@ namespace Componenta\Filesystem\Local {
     function stream_copy_to_stream($from,$to,?int $length=null,int $offset=0): int|false
     {
         $GLOBALS['treeCopyLengths'][]=$length;
-        return $length===null
+        $fault=$GLOBALS['treeCopyFault']??null;
+        $GLOBALS['treeCopyFault']=null;
+        if($fault==='grow'||$fault==='truncate'){
+            // The adapter has already sampled fstat(). Change the same
+            // source inode, not the output or the reported transfer count.
+            $path=stream_get_meta_data($from)['uri'];
+            $written=$fault==='grow'
+                ?\file_put_contents($path,'!',FILE_APPEND)
+                :\file_put_contents($path,'da');
+            if($written!==($fault==='grow'?1:2))throw new \RuntimeException('Cannot inject copy size change.');
+        }
+        $effective=$fault==='short'?2:$length;
+        $copied=$effective===null
             ?\stream_copy_to_stream($from,$to)
-            :\stream_copy_to_stream($from,$to,$length,$offset);
+            :\stream_copy_to_stream($from,$to,$effective,$offset);
+        if($fault!==null){
+            $stat=\fstat($to);
+            if($stat===false)throw new \RuntimeException('Cannot inspect fault output.');
+            $GLOBALS['treeCopyActual']=[$length,$copied,$stat['size']];
+        }
+        return $copied;
     }
 }
 
 namespace {
-use Componenta\Filesystem\Exception\{SizeLimitExceededException, TraversalLimitExceededException};
+use Componenta\Filesystem\Exception\{SizeLimitExceededException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Memory\MemoryFilesystem;
-use Componenta\Filesystem\Local\WritableLocalFilesystem;
+use Componenta\Filesystem\Local\{FilePublicationMode, WritableLocalFilesystem};
 use Componenta\Filesystem\StoragePath;
 
 require __DIR__.'/bootstrap.php';
@@ -75,6 +93,36 @@ try {
         $zero->directory('zero-tree')->copyTo(new StoragePath('zero-copy'))->deleteRecursively();
         same([0],$treeCopyLengths,'Zero byte budget is passed to the actual copy.');
         $unlimited->directory('zero-tree')->deleteRecursively();
+
+        // A successful syscall can still report incomplete data, or copy
+        // exactly the old size while the source now contains extra bytes.
+        // Never publish that staging file or exceed the actual byte budget.
+        // These are fault injections outside the cooperating-writer contract.
+        $unlimited->directory('copy-fault')->create();
+        foreach(FilePublicationMode::cases() as $publication){
+            $faultStorage=new WritableLocalFilesystem($base,$factory,publicationMode:$publication,maxTreeBytes:4);
+            foreach(['short','truncate','grow'] as $fault){
+                $unlimited->file('copy-fault/data')->write('data');
+                $treeCopyLengths=[];$treeCopyActual=null;$treeCopyFault=$fault;
+                $beforeFd=count(scandir('/proc/self/fd'));
+                try{
+                    fails(WriteException::class,static fn()=>$faultStorage->directory('copy-fault')->copyTo(new StoragePath('fault-copy')));
+                }finally{$treeCopyFault=null;}
+                same([4],$treeCopyLengths,'Native call must retain the configured limit.');
+                same($fault==='grow'?[4,4,4]:[4,2,2],$treeCopyActual,'Actual staged byte count remains bounded.');
+                same(false,$faultStorage->directory('fault-copy')->exists());
+                same([] ,iterator_to_array($faultStorage->stagingNames(),false));
+                same($beforeFd,count(scandir('/proc/self/fd')),'Failed copy releases all descriptors.');
+                same(match($fault){'grow'=>'data!','truncate'=>'da',default=>'data'},$unlimited->file('copy-fault/data')->read());
+                $unlimited->file('copy-fault/data')->write('data');
+                $treeCopyLengths=[];
+                $healthy=$faultStorage->directory('copy-fault')->copyTo(new StoragePath('fault-copy'));
+                same('data',$healthy->file('data')->read());
+                same([4],$treeCopyLengths);
+                $healthy->deleteRecursively();
+            }
+        }
+        $unlimited->directory('copy-fault')->deleteRecursively();
 
         // The configured ceiling also applies to portable imports and cannot
         // be relaxed by an explicit larger budget.

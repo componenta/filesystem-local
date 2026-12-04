@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 return [
+    ['tree-copy-confirmed-size','src/LocalTreeMutation.php',"\$copied !== \$stat['size'] || ",'','tests/tree-budget.php'],
+    ['tree-copy-confirmed-eof','src/LocalTreeMutation.php'," || @fread(\$input, 1) !== '' || !feof(\$input)",'','tests/tree-budget.php'],
     ['tree-sync-group-transition','src/LocalTreeMutation.php','!$path->isDirectChildOf($parent)','false','tests/delete-model.php'],
     ['tree-sync-parent-switch','src/LocalTreeMutation.php','$parent = $syncParents[$i] ?? $parent;','$parent = $parent ?? ($syncParents[$i] ?? null);','tests/delete-model.php'],
     ['mkdir-parent-preflight','src/LocalMutation.php',"if (\$parent !== null) {\n                LocalSync::namespaceDirectory(\$this->namespace, \$path, 1, true);","if (\$parent !== null) {\n                \$parent = \$path->parent ?? throw new \\LogicException('Cannot create the storage root.');\n                LocalSync::namespaceDirectory(\$this->namespace, \$path, 1, true);",'tests/namespace-sync.php'],
