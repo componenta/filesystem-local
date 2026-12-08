@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         php: ['8.4', '8.5']
+        dependencies: [latest, lowest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -19,51 +20,54 @@ jobs:
           ref: c11c359a59d4e20e44c5c9276aa858d88c603ac3
           path: .ci/filesystem
           persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: componenta/stream-reader
-          ref: d9b97e92c5ab8b88864d200c6a3cde7c945a270c
-          path: .ci/stream-reader
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: componenta/resource-stream-writer
-          ref: 1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e
-          path: .ci/resource-stream-writer
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: componenta/filesystem-memory
-          ref: 86da15a4a609bc4a4d1f04bf71130fbe6071350a
-          path: .ci/filesystem-memory
-          persist-credentials: false
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
           tools: composer:v2
-          coverage: ${{ matrix.php == '8.4' && 'xdebug' || 'none' }}
+          coverage: ${{ matrix.php == '8.4' && matrix.dependencies == 'latest' && 'xdebug' || 'none' }}
       - run: composer validate --strict
-      - name: Configure explicit development fixture
+      - name: Install latest stable dependencies
+        if: matrix.dependencies == 'latest'
+        run: composer update --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts
+      - name: Install minimum stable runtime dependencies
+        if: matrix.dependencies == 'lowest'
+        run: composer update --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts --prefer-lowest --prefer-stable --with phpstan/phpstan:2.4.0
+      - name: Verify the stable dependency lock
+        shell: bash
         run: |
-          composer config repositories.core '{"type":"path","url":".ci/filesystem","options":{"symlink":false,"versions":{"componenta/filesystem":"1.0.x-dev"}}}'
-          composer config repositories.reader '{"type":"path","url":".ci/stream-reader","options":{"symlink":false,"versions":{"componenta/stream-reader":"1.0.x-dev"}}}'
-          composer config repositories.writer '{"type":"path","url":".ci/resource-stream-writer","options":{"symlink":false,"versions":{"componenta/resource-stream-writer":"1.0.x-dev"}}}'
-          composer config repositories.memory '{"type":"path","url":".ci/filesystem-memory","options":{"symlink":false,"versions":{"componenta/filesystem-memory":"1.0.x-dev"}}}'
-          composer require --dev --no-update --no-plugins --no-scripts 'componenta/filesystem-memory:1.0.x-dev'
-          composer require --no-update --no-plugins --no-scripts 'componenta/filesystem:1.0.x-dev' 'componenta/stream-reader:1.0.x-dev' 'componenta/resource-stream-writer:1.0.x-dev'
-      - run: composer update --prefer-dist --no-interaction --no-progress --no-plugins --no-scripts
+          php -r '
+              $lock = json_decode(file_get_contents("composer.lock"), true, flags: JSON_THROW_ON_ERROR);
+              if (($lock["minimum-stability"] ?? null) !== "stable" || !empty($lock["stability-flags"]) || !empty($lock["aliases"])) {
+                  throw new RuntimeException("Expected a stable, unaliased dependency lock.");
+              }
+              foreach (array_merge($lock["packages"], $lock["packages-dev"]) as $package) {
+                  if (str_starts_with($package["name"], "componenta/")) {
+                      $dist = $package["dist"] ?? [];
+                      if (($dist["type"] ?? null) !== "zip" || !str_starts_with($dist["url"] ?? "", "https://api.github.com/repos/componenta/")
+                          || preg_match("/^v?[0-9]+(?:[.][0-9]+){1,3}$/D", $package["version"]) !== 1) {
+                          throw new RuntimeException("Expected a stable GitHub ZIP for " . $package["name"]);
+                      }
+                      echo $package["name"], " ", $package["version"], " ", $dist["reference"], PHP_EOL;
+                  }
+              }
+          '
       - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: composer test
       - run: composer analyse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: composer-lock-${{ matrix.php }}-${{ matrix.dependencies }}
+          path: composer.lock
+          if-no-files-found: error
       - name: Extended model-based differential verification
-        if: matrix.php == '8.5'
+        if: matrix.php == '8.5' && matrix.dependencies == 'latest'
         run: COMPONENTA_DIFFERENTIAL_STRESS=1 XDEBUG_MODE=off php tests/differential.php
 
       - name: Measure executable line coverage
-        if: matrix.php == '8.4'
+        if: matrix.php == '8.4' && matrix.dependencies == 'latest'
         run: composer coverage
       - uses: actions/upload-artifact@v4
-        if: matrix.php == '8.4'
+        if: matrix.php == '8.4' && matrix.dependencies == 'latest'
         with:
           name: line-coverage-8.4
           path: .coverage/lines.json
@@ -71,10 +75,10 @@ jobs:
           if-no-files-found: error
 
       - name: Run targeted mutation probes
-        if: matrix.php == '8.4'
+        if: matrix.php == '8.4' && matrix.dependencies == 'latest'
         run: composer mutate:targeted
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.php == '8.4'
+        if: always() && matrix.php == '8.4' && matrix.dependencies == 'latest'
         with:
           name: targeted-mutations-8.4
           path: .coverage/mutations.json
@@ -82,12 +86,12 @@ jobs:
           if-no-files-found: warn
 
       - name: Audit automatic operator mutations
-        if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/automatic-mutations-')
+        if: matrix.php == '8.4' && matrix.dependencies == 'latest' && startsWith(github.ref, 'refs/heads/audit/automatic-mutations-')
         run: |
           printf '%s\n' 0/4 1/4 2/4 3/4 | xargs -P 4 -I '{}' php .ci/filesystem/tests/Tools/mutation-auto.php . '{}'
           php .ci/filesystem/tests/Tools/mutation-auto-report.php . 4
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/automatic-mutations-')
+        if: always() && matrix.php == '8.4' && matrix.dependencies == 'latest' && startsWith(github.ref, 'refs/heads/audit/automatic-mutations-')
         with:
           name: automatic-mutations-8.4
           path: .coverage/automatic-mutations.json
@@ -95,7 +99,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Measure comparative filesystem workloads
-        if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
+        if: matrix.php == '8.4' && matrix.dependencies == 'latest' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
         run: |
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/workloads.php 5
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/admission.php 5
@@ -105,7 +109,7 @@ jobs:
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/batch-plan.php
           XDEBUG_MODE=off php -d opcache.enable_cli=0 benchmarks/sync-deletion.php
       - uses: actions/upload-artifact@v4
-        if: matrix.php == '8.4' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
+        if: matrix.php == '8.4' && matrix.dependencies == 'latest' && startsWith(github.ref, 'refs/heads/audit/benchmarks-')
         with:
           name: comparative-workloads-8.4
           path: |
@@ -120,7 +124,7 @@ jobs:
           if-no-files-found: error
 
   registry-probe:
-    if: startsWith(github.ref, 'refs/heads/audit/registry-')
+    if: startsWith(github.ref, 'refs/heads/audit/registry-') || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
