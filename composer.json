@@ -5,14 +5,15 @@
     "license": "MIT",
     "require": {
         "php": "^8.4",
-        "componenta/filesystem": "^1.0",
-        "componenta/stream-reader": "^1.0",
-        "componenta/resource-stream-writer": "^1.0",
+        "componenta/clock": "^2.1",
+        "componenta/filesystem": "^1.0.1",
+        "componenta/stream-reader": "^1.2",
+        "componenta/resource-stream-writer": "^1.1",
         "psr/http-factory": "^1.1"
     },
     "require-dev": {
         "guzzlehttp/psr7": "^2.7",
-        "componenta/filesystem-memory": "^1.0",
+        "componenta/filesystem-memory": "^1.0.1",
         "phpstan/phpstan": "^2.1"
     },
     "autoload": {
@@ -78,7 +79,8 @@
     },
     "extra": {
         "branch-alias": {
-            "dev-main": "1.0.x-dev"
+            "dev-main": "1.0.x-dev",
+            "dev-dev": "1.0.x-dev"
         }
     }
 }

@@ -2,6 +2,20 @@
 
 declare(strict_types=1);
 
+namespace Componenta\Clock {
+    function hrtime(bool $asNumber = false): array|int|float|false
+    {
+        return $asNumber && isset($GLOBALS['hierarchyScenario']) ? $GLOBALS['hierarchyScenario']['time'] : \hrtime($asNumber);
+    }
+    function time_nanosleep(int $seconds, int $nanoseconds): array|bool
+    {
+        $microseconds = $seconds * 1_000_000 + intdiv($nanoseconds, 1_000);
+        if (isset($GLOBALS['hierarchyScenario'])) $GLOBALS['hierarchyScenario']['time'] += $microseconds * 1000;
+        else return \time_nanosleep($seconds, $nanoseconds);
+        return true;
+    }
+}
+
 namespace Componenta\Filesystem\Local {
     function fopen(string $filename,string $mode)
     {
@@ -12,15 +26,6 @@ namespace Componenta\Filesystem\Local {
     {
         if (($GLOBALS['hierarchyPoolFailPublish'] ?? false) && basename($to) === LocalFileLocks::HIERARCHICAL_NAME) return false;
         return \rename($from,$to);
-    }
-    function hrtime(bool $asNumber = false): array|int|float|false
-    {
-        return $asNumber && isset($GLOBALS['hierarchyScenario']) ? $GLOBALS['hierarchyScenario']['time'] : \hrtime($asNumber);
-    }
-    function usleep(int $microseconds): void
-    {
-        if (isset($GLOBALS['hierarchyScenario'])) $GLOBALS['hierarchyScenario']['time'] += $microseconds * 1000;
-        else \usleep($microseconds);
     }
     function flock($handle,int $operation,&$wouldBlock=null): bool
     {

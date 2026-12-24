@@ -2,20 +2,24 @@
 
 declare(strict_types=1);
 
-namespace Componenta\Filesystem\Local {
-    // These shims affect only this isolated test process. Native handles and
-    // successful flock/fclose calls are real; elapsed time and faults are controlled.
+namespace Componenta\Clock {
     function hrtime(bool $asNumber = false): array|int|float|false
     {
         return $asNumber && isset($GLOBALS['lockScenario']) ? $GLOBALS['lockScenario']['time'] : \hrtime($asNumber);
     }
 
-    function usleep(int $microseconds): void
+    function time_nanosleep(int $seconds, int $nanoseconds): array|bool
     {
+        $microseconds = $seconds * 1_000_000 + intdiv($nanoseconds, 1_000);
         if (isset($GLOBALS['lockScenario'])) $GLOBALS['lockScenario']['time'] += $microseconds * 1000;
-        else \usleep($microseconds);
+        else return \time_nanosleep($seconds, $nanoseconds);
+        return true;
     }
+}
 
+namespace Componenta\Filesystem\Local {
+    // These shims affect only this isolated test process. Native handles and
+    // successful flock/fclose calls are real; elapsed time and faults are controlled.
     function flock($handle, int $operation, &$wouldBlock = null): bool
     {
         if (isset($GLOBALS['lockScenario'])) {

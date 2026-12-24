@@ -2,6 +2,25 @@
 
 declare(strict_types=1);
 
+namespace Componenta\Clock {
+    function hrtime(bool $asNumber=false): array|int|float|false
+    {
+        if($asNumber&&array_key_exists('admissionTime',$GLOBALS))return $GLOBALS['admissionTime'];
+        return \hrtime($asNumber);
+    }
+
+    function time_nanosleep(int $seconds, int $nanoseconds): array|bool
+    {
+        $microseconds = $seconds * 1_000_000 + intdiv($nanoseconds, 1_000);
+        if(isset($GLOBALS['admissionTime'])){
+            $GLOBALS['admissionSleeps'][]=$microseconds;
+            $GLOBALS['admissionTime']+=$microseconds*1000;
+            return true;
+        }
+        return \time_nanosleep($seconds, $nanoseconds);
+    }
+}
+
 namespace Componenta\Filesystem\Local {
     // All successful syscalls operate on a real private Linux fixture. Only the
     // selected stat observation or clock is replaced, independently of others.
@@ -37,22 +56,6 @@ namespace Componenta\Filesystem\Local {
     {
         ++$GLOBALS['admissionTouches'];
         return \touch($filename,$mtime,$atime);
-    }
-
-    function hrtime(bool $asNumber=false): array|int|float|false
-    {
-        if($asNumber&&array_key_exists('admissionTime',$GLOBALS))return $GLOBALS['admissionTime'];
-        return \hrtime($asNumber);
-    }
-
-    function usleep(int $microseconds): void
-    {
-        if(isset($GLOBALS['admissionTime'])){
-            $GLOBALS['admissionSleeps'][]=$microseconds;
-            $GLOBALS['admissionTime']+=$microseconds*1000;
-            return;
-        }
-        \usleep($microseconds);
     }
 
     function flock($handle,int $operation,&$wouldBlock=null): bool

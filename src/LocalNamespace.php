@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local;
 
+use Componenta\Clock\{Deadline, NativeSleeper, SleeperInterface};
 use Componenta\Filesystem\{DirectoryMetadata, FileMetadata, StoragePath};
 use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, ReadCleanupException, UnsafeEntryException};
@@ -22,8 +23,11 @@ final class LocalNamespace
     private int $activeChildListings = 0;
     private int $bufferedDirectoryNames = 0;
 
-    public function __construct(string $root, private readonly int $maxBufferedDirectoryNames = 65536)
-    {
+    public function __construct(
+        string $root,
+        private readonly int $maxBufferedDirectoryNames = 65536,
+        private readonly SleeperInterface $sleeper = new NativeSleeper(),
+    ) {
         if ($maxBufferedDirectoryNames < 0) throw new \InvalidArgumentException('Directory name buffer budget must be nonnegative.');
         if (PHP_OS_FAMILY !== 'Linux') throw new \InvalidArgumentException('Local adapter currently supports Linux only.');
         if (!str_starts_with($root, '/') || str_contains($root, "\0")) throw new InvalidPathException('An absolute Linux root is required.');
@@ -132,13 +136,32 @@ final class LocalNamespace
         return [$directory . '/' . $path->basename, $entry[1] ?? null];
     }
 
-    private static function monotonicNanoseconds(): int
+    private static function lockDeadline(int $waitMilliseconds): ?Deadline
     {
-        $now = hrtime(true);
-        if (!is_int($now)) {
-            throw new \Componenta\Filesystem\Exception\WriteException('Monotonic nanosecond clock is unavailable.');
+        if ($waitMilliseconds === 0) return null;
+        if (PHP_INT_SIZE < 8) throw new WriteException('Monotonic nanosecond clock is unavailable.');
+
+        try {
+            return Deadline::after($waitMilliseconds * 1_000_000);
+        } catch (\RuntimeException $failure) {
+            throw new WriteException('Monotonic nanosecond clock is unavailable.', 0, $failure);
         }
-        return $now;
+    }
+
+    private function waitForLock(Deadline $deadline): void
+    {
+        try {
+            $remaining = $deadline->remainingNanoseconds();
+            if ($remaining > 0) {
+                // Round up the last fraction of a microsecond and recheck after an interrupted wait.
+                $this->sleeper->sleepMicroseconds(intdiv((int) min($remaining, 1_000_000) - 1, 1_000) + 1);
+                if (!$deadline->isExpired()) return;
+            }
+        } catch (\RuntimeException $failure) {
+            throw new WriteException('Cannot wait for a mutation lock.', 0, $failure);
+        }
+
+        throw new MutationBusyException('Local mutation lock wait expired.');
     }
 
     /** Configuration check at construction: never adopt an incompatible root protocol. */
@@ -195,11 +218,10 @@ final class LocalNamespace
         if ($waitMilliseconds < 0 || $waitMilliseconds > intdiv(PHP_INT_MAX, 1000000)) {
             throw new \InvalidArgumentException('Invalid lock wait budget.');
         }
-        $started = $waitMilliseconds === 0 ? null : self::monotonicNanoseconds();
-        $budget = $waitMilliseconds * 1000000;
+        $deadline = self::lockDeadline($waitMilliseconds);
         $locks = [];
         try {
-            $this->lockNative($this->root, $this->rootStat(), $lockMode, $started, $budget, $locks);
+            $this->lockNative($this->root, $this->rootStat(), $lockMode, $deadline, $locks);
             $this->rootStat();
             if ($protocol !== null) $this->assertWriterProtocol($protocol);
             return $locks;
@@ -261,12 +283,11 @@ final class LocalNamespace
             }
             $parents[] = $parent;
         }
-        $started = $waitMilliseconds === 0 ? null : self::monotonicNanoseconds();
-        $budget = $waitMilliseconds * 1000000;
+        $deadline = self::lockDeadline($waitMilliseconds);
         $locks = [];
         try {
             $root = $this->rootStat();
-            $this->lockNative($this->root, $root, $exclusive ? LOCK_EX : LOCK_SH, $started, $budget, $locks);
+            $this->lockNative($this->root, $root, $exclusive ? LOCK_EX : LOCK_SH, $deadline, $locks);
             $this->rootStat();
             $hierarchyPool = $this->assertWriterProtocol($fileMode);
             if ($exclusive) return $locks;
@@ -278,7 +299,7 @@ final class LocalNamespace
                 // unrelated branches while this root barrier is held.
                 foreach (LocalFileLocks::hierarchy($filePaths) as $slot => $mode) {
                     [$native, $stat] = LocalFileLocks::entry($hierarchyPool, $slot);
-                    $this->lockNative($native, $stat, $mode, $started, $budget, $locks, true);
+                    $this->lockNative($native, $stat, $mode, $deadline, $locks, true);
                 }
                 $this->rootStat();
                 return $locks;
@@ -300,7 +321,7 @@ final class LocalNamespace
             uksort($directories, static fn(int $a, int $b): int => $a <=> $b);
             $striped = $fileMode === FileMutationLockMode::Striped;
             foreach ($directories as [$native, $stat]) {
-                $this->lockNative($native, $stat, $striped ? LOCK_SH : LOCK_EX, $started, $budget, $locks);
+                $this->lockNative($native, $stat, $striped ? LOCK_SH : LOCK_EX, $deadline, $locks);
             }
             if ($striped) {
                 $pool = LocalFileLocks::inspect($this, $this->root, $this->device)
@@ -312,7 +333,7 @@ final class LocalNamespace
                 ksort($slots, SORT_STRING);
                 foreach ($slots as $slot => $_) {
                     [$native, $stat] = LocalFileLocks::entry($pool, $slot);
-                    $this->lockNative($native, $stat, LOCK_EX, $started, $budget, $locks, true);
+                    $this->lockNative($native, $stat, LOCK_EX, $deadline, $locks, true);
                 }
             }
             $this->rootStat();
@@ -327,7 +348,7 @@ final class LocalNamespace
      * @param array<string|int, int> $before
      * @param list<resource> $locks
      */
-    private function lockNative(string $native, array $before, int $mode, ?int $started, int $budget, array &$locks, bool $stripe = false): void
+    private function lockNative(string $native, array $before, int $mode, ?Deadline $deadline, array &$locks, bool $stripe = false): void
     {
         $operation = match ($mode) {
             LOCK_SH => LOCK_SH | LOCK_NB,
@@ -346,13 +367,8 @@ final class LocalNamespace
             $wouldBlock = 0;
             if (@flock($handle, $operation, $wouldBlock)) break;
             if ($wouldBlock !== 1) throw new WriteException('Cannot acquire mutation lock.');
-            if ($started === null) throw new MutationBusyException('Another local mutation owns a conflicting lock.');
-            $remaining = $budget - (self::monotonicNanoseconds() - $started);
-            if ($remaining <= 0) throw new MutationBusyException('Local mutation lock wait expired.');
-            usleep(min(1000, intdiv($remaining - 1, 1000) + 1));
-            if (self::monotonicNanoseconds() - $started >= $budget) {
-                throw new MutationBusyException('Local mutation lock wait expired.');
-            }
+            if ($deadline === null) throw new MutationBusyException('Another local mutation owns a conflicting lock.');
+            $this->waitForLock($deadline);
         }
         clearstatcache(true, $native);
         $after = @lstat($native);

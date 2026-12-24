@@ -1,6 +1,6 @@
 # Componenta Filesystem Local
 
-Development-stage Linux adapter (read-only and writable storage variants) for [Componenta Filesystem](https://github.com/componenta/filesystem). PHP 8.4+, PSR-17 stream factory, Componenta StreamReader and ResourceStreamWriter.
+Development-stage Linux adapter (read-only and writable storage variants) for [Componenta Filesystem](https://github.com/componenta/filesystem). PHP 8.4+, PSR-17 stream factory, Componenta Clock, StreamReader and ResourceStreamWriter.
 
 ```php
 use Componenta\Filesystem\Local\LocalFilesystem;
@@ -30,12 +30,12 @@ Directory iteration performs identity and component checks per candidate; it is 
 
 ## Development and verification
 
-The production Composer manifest declares intended stable version ranges. Stable registry-only installation has not been verified. Reproduce the tested development environment using the exact checkout revisions and path-repository commands in [the CI workflow](.github/workflows/ci.yml). That workflow is the authoritative dependency-revision list:
+The production Composer manifest declares the supported stable version ranges. For local development, use these packages from the same Componenta build.
 
-- `componenta/filesystem`, `componenta/stream-reader` and `componenta/resource-stream-writer`: runtime dependencies.
-- `componenta/filesystem-memory`: development-only dependency for cross-adapter contracts.
+- `componenta/clock`, `componenta/filesystem`, `componenta/stream-reader` and `componenta/resource-stream-writer` are runtime dependencies.
+- `componenta/filesystem-memory` is a development dependency for cross-adapter contracts.
 
-Use a disposable checkout, configure the four explicit path repositories as shown in CI, and change only that test root's requirements to the declared development versions (Memory remains a development requirement). Run `composer update --no-plugins --no-scripts`, `composer test` and `composer analyse`. Run the Linux tests unprivileged to exercise permission-specific failures. CI verifies the native-resource test stream factory and the installed Guzzle PSR-17 factory on PHP 8.4 and 8.5.
+Use a disposable checkout, configure Composer path repositories for the local packages and assign their intended versions. Run `composer update --no-plugins --no-scripts`, `composer test` and `composer analyse`. Run the Linux tests unprivileged to exercise permission-specific failures. CI verifies the native-resource test stream factory and the installed Guzzle PSR-17 factory on PHP 8.4 and 8.5.
 
 Offline test doubles are not evidence of registry installation or Guzzle compatibility. See [verification](docs/verification.md) for the recorded CI results and limitations.
 
