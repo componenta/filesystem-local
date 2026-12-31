@@ -4,11 +4,22 @@ declare(strict_types=1);
 
 namespace Componenta\Filesystem\Local {
     // Scoped to this isolated test process. Successful calls reach the native syscall.
+    function fopen(string $filename, string $mode, bool $useIncludePath=false, $context=null)
+    {
+        // A successful file sync precedes reopening the staging directory.
+        if ($mode==='rb' && count($GLOBALS['syncEvents'])===1 && is_dir($filename)) {
+            if (($GLOBALS['directoryOpen'] ?? null)==='refuse') return false;
+            if (($GLOBALS['directoryOpen'] ?? null)==='throw') throw $GLOBALS['syncFailure'];
+        }
+        return \fopen($filename,$mode,$useIncludePath,$context);
+    }
+
     function fsync($stream): bool
     {
         $index = count($GLOBALS['syncEvents']);
         $stat = fstat($stream);
         $GLOBALS['syncEvents'][] = [($stat['mode'] & 0170000) === 0040000 ? 'directory' : 'file', is_file($GLOBALS['syncTarget']) ? file_get_contents($GLOBALS['syncTarget']) : null];
+        if ($index===($GLOBALS['throwAt'] ?? null)) throw $GLOBALS['syncFailure'];
         return $index === $GLOBALS['syncFailAt'] ? false : \fsync($stream);
     }
 }
@@ -42,7 +53,25 @@ namespace {
                 same(['.','..','file'], scandir($base));
                 same($failAt + 1, count($syncEvents));
             }
-            $syncFailAt = -1; $syncEvents = [];
+            $syncFailAt = -1;
+            foreach ([[0,null,false],[1,null,true],[null,'throw',true],[null,'refuse',true]] as [$index,$open,$published]) {
+                $atomic->file('file')->write('before');
+                $syncEvents = [];
+                $syncFailure = new RuntimeException('Injected sync failure');
+                $throwAt = $index;
+                $directoryOpen = $open;
+                try {
+                    $error = fails(PublicationSyncException::class, static fn() => $file->write('after'));
+                } finally {
+                    $throwAt = $directoryOpen = null;
+                }
+                same($published, $error->published);
+                same($open==='refuse' ? null : $syncFailure, $error->getPrevious());
+                same($published ? 'after' : 'before', $file->read());
+                same(['.','..','file'], scandir($base));
+            }
+            $atomic->file('file')->write('after');
+            $syncEvents = [];
             $file->append('!'); same('after!', $file->read()); same(3, count($syncEvents));
             $syncEvents = []; $file->copyTo(new StoragePath('copy')); same('after!', $storage->file('copy')->read()); same(3,count($syncEvents));
             // Same-parent rename and deletion each synchronize the parent once.

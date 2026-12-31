@@ -14,6 +14,13 @@ try {
     mkdir($root.'/a'); file_put_contents($root.'/a/f.txt',"a\r\n\nlast\0"); file_put_contents($root.'/0',''); file_put_contents($base.'/outside','secret');
     foreach($factories as $factory){
         $fs=new LocalFilesystem($root,$factory); $file=$fs->file('a/f.txt');
+        same(null, $fs->root->parent);
+        $nested = $fs->root->directory('a')->file('f.txt');
+        same('a', $nested->parent->path->value);
+        same('', $nested->parent->parent->path->value);
+        same("a\r\n\nlast\0", $nested->read());
+        same(false, $nested instanceof WritableFileInterface);
+        fails(InvalidOperationException::class, static fn() => $fs->file(new StoragePath()));
         same(true,$fs->root->exists()); same(true,$file->exists()); same(false,$file instanceof WritableFileInterface); same(false,$fs->file('missing/a')->exists()); same(false,$fs->directory('a/f.txt')->exists()); same(false,$fs->file('a')->exists()); same(false,$fs->file('a/f.txt/x')->exists());
         same("a\r\n\nlast\0",$file->read()); same(9,$file->metadata()->size); same("\nlast",$file->readRange(3,5)); same('',$file->readRange(100,5)); same('',$file->readRange(0,0)); same('', $fs->file('0')->read(0));
         same(["a\r\n","\n","last\0"],iterator_to_array($file,false)); same(str_split($file->read(),2),iterator_to_array($file->getIterator()->withMode(FileReadMode::Chunks)->withChunkSize(2),false));

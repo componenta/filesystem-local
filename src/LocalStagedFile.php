@@ -9,6 +9,8 @@ use Componenta\Filesystem\Local\Exception\MutationCleanupException;
 use Componenta\Stdlib\ResourceStreamWriter;
 use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
+use function dirname;
+
 /** @internal One private staging attempt. The caller owns topology protection. */
 final class LocalStagedFile
 {

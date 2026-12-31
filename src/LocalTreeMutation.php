@@ -10,6 +10,11 @@ use Componenta\Filesystem\Local\Exception\{MutationCleanupException, PartialDire
 use Componenta\Stdlib\{ResourceStreamWriter, StreamReader, StreamReadMode};
 use Componenta\Stdlib\Exception\{ResourceStreamWriteExceptionInterface, StreamExceptionInterface, StreamSizeLimitException};
 
+use function dirname;
+use function min;
+use function str_starts_with;
+use function substr;
+
 /** @internal Runs under LocalMutation's exclusive root or subtree protection. */
 final readonly class LocalTreeMutation
 {

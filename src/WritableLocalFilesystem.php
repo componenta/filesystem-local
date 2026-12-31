@@ -7,6 +7,9 @@ namespace Componenta\Filesystem\Local;
 use Componenta\Filesystem\{StoragePath, WritableFilesystemInterface};
 use Psr\Http\Message\StreamFactoryInterface;
 
+use function in_array;
+use function str_starts_with;
+
 final class WritableLocalFilesystem extends LocalFilesystem implements WritableFilesystemInterface
 {
     public WritableLocalDirectory $root { get => $this->directory(); }

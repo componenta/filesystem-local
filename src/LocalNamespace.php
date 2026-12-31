@@ -9,6 +9,10 @@ use Componenta\Filesystem\{DirectoryMetadata, FileMetadata, StoragePath};
 use Componenta\Filesystem\Exception\{EntryNotFoundException, EntryTypeMismatchException, InvalidPathException, ReadException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, ReadCleanupException, UnsafeEntryException};
 
+use function min;
+use function str_contains;
+use function str_starts_with;
+
 /** @internal Trusted Linux namespace. Not a security sandbox against concurrent hostile renames. */
 final class LocalNamespace
 {

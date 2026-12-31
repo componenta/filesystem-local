@@ -7,6 +7,9 @@ namespace Componenta\Filesystem\Local;
 use Componenta\Filesystem\Exception\{InvalidPathException, WriteException};
 use Componenta\Filesystem\Local\Exception\MutationCleanupException;
 
+use function dirname;
+use function preg_match;
+
 /** @internal Versioned private container; marker is never part of published content. */
 final class LocalStaging
 {

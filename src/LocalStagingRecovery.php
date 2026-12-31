@@ -8,6 +8,8 @@ use Componenta\Filesystem\StoragePath;
 use Componenta\Filesystem\Exception\{ReadException, TraversalLimitExceededException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationCleanupException, UnsafeEntryException};
 
+use function str_starts_with;
+
 /** @internal Recovery runs under the exclusive root topology barrier. */
 final readonly class LocalStagingRecovery
 {

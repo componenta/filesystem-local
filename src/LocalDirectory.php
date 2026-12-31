@@ -6,6 +6,8 @@ namespace Componenta\Filesystem\Local;
 
 use Componenta\Filesystem\{DirectoryInterface, DirectoryIterator, DirectoryMetadata, DirectoryMetadataProviderInterface, StoragePath};
 
+use function str_starts_with;
+
 class LocalDirectory implements DirectoryMetadataProviderInterface
 {
     public string $name { get => $this->path->basename; }

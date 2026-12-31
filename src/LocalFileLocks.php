@@ -8,6 +8,8 @@ use Componenta\Filesystem\StoragePath;
 use Componenta\Filesystem\Exception\{InvalidPathException, WriteException};
 use Componenta\Filesystem\Local\Exception\{MutationCleanupException, UnsafeEntryException};
 
+use function substr;
+
 /** @internal A fixed private pool of stable lock inodes. Never unlink individual slots. */
 final class LocalFileLocks
 {

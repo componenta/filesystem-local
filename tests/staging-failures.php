@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Filesystem\Local {
     function stageContainer(string $path): bool { return LocalStaging::isName(basename($path)); }
     function stageMarker(string $path): bool { return basename($path)==='owner' && stageContainer(dirname($path)); }
+    function stagePayload(string $path): bool { return basename($path)===LocalStaging::PAYLOAD && stageContainer(dirname($path)); }
     function stageFault(string $name): bool { return in_array($name,$GLOBALS['stageFaults']??[],true); }
 
     function mkdir(string $directory,int $permissions=0777,bool $recursive=false,$context=null): bool
@@ -15,12 +16,14 @@ namespace Componenta\Filesystem\Local {
 
     function chmod(string $filename,int $permissions): bool
     {
+        if(stageFault('payload-chmod')&&stagePayload($filename))return false;
         if((stageContainer($filename)&&stageFault('container-chmod'))||(stageMarker($filename)&&stageFault('marker-chmod')))return false;
         return \chmod($filename,$permissions);
     }
 
     function fopen(string $filename,string $mode,bool $use_include_path=false,$context=null)
     {
+        if(stageFault('payload-open')&&stagePayload($filename))return false;
         if(stageMarker($filename)&&stageFault('marker-open'))return false;
         $handle=$context===null?\fopen($filename,$mode,$use_include_path):\fopen($filename,$mode,$use_include_path,$context);
         if(stageMarker($filename)&&$mode==='xb')$GLOBALS['stageMarkerHandle']=$handle;
@@ -37,14 +40,17 @@ namespace Componenta\Filesystem\Local {
 
     function fflush($stream): bool
     {
+        if(stageFault('payload-flush')&&stagePayload(stream_get_meta_data($stream)['uri']))return false;
         if(stageMarker(stream_get_meta_data($stream)['uri'])&&stageFault('marker-flush'))return false;
         return \fflush($stream);
     }
 
     function fclose($stream): bool
     {
+        $payload=stageFault('payload-close')&&stagePayload(stream_get_meta_data($stream)['uri']);
         $marker=stageMarker(stream_get_meta_data($stream)['uri']);
         $ok=\fclose($stream);
+        if($payload)return false;
         if($marker&&stageFault('marker-close'))return false;
         return $ok;
     }
@@ -85,7 +91,8 @@ namespace {
 
             // Each preparation failure must leave the old target intact and
             // release all resources that were successfully acquired.
-            foreach(['container-mkdir','container-chmod','marker-open','marker-chmod','marker-short-write','marker-flush','marker-close'] as $fault){
+            foreach(['container-mkdir','container-chmod','marker-open','marker-chmod','marker-short-write','marker-flush','marker-close',
+                'payload-open','payload-chmod','payload-flush','payload-close'] as $fault){
                 $stageMarkerHandle=null;$stageFaults=[$fault];
                 try{
                     fails(WriteException::class,static fn()=>$file->write('replacement'));

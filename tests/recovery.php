@@ -11,6 +11,7 @@ namespace Componenta\Filesystem\Local {
 }
 
 namespace {
+    use Componenta\Filesystem\StoragePath;
     use Componenta\Filesystem\Exception\{InvalidPathException, TraversalLimitExceededException};
     use Componenta\Filesystem\Local\Exception\{MutationBusyException, MutationCleanupException, UnsafeEntryException};
     use Componenta\Filesystem\Local\{LocalStaging, WritableLocalFilesystem};
@@ -21,6 +22,8 @@ namespace {
     try {
         foreach ($factories as $factory) {
             $fs = new WritableLocalFilesystem($base, $factory);
+            same(null, $fs->root->parent);
+            same('', $fs->directory('a')->parent->path->value);
             $fs->directory('a')->create(); $fs->directory('source')->create();
             $fs->file('source/data')->write('tree-data');
             foreach (['before', 'after', 'tree-before', 'tree'] as $phase) {
@@ -33,6 +36,8 @@ namespace {
                     same("ready\n",fgets($pipes[1]));
                     $names = iterator_to_array($fs->stagingNames('a'), false);
                     same(1,count($names)); $name=$names[0];
+                    same([$name], iterator_to_array($fs->stagingNames(new StoragePath('a')), false));
+                    fails(MutationBusyException::class, static fn() => $fs->recoverStaging(new StoragePath('a'), $name));
                     same(true,LocalStaging::isName($name));
                     same(LocalStaging::marker($name),file_get_contents($base.'/a/'.$name.'/owner'));
                     fails(MutationBusyException::class,static fn()=>$fs->recoverStaging('a',$name));
